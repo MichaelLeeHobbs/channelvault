@@ -135,12 +135,21 @@ channelvault push ./mirth --profile gov        # writes: the profile must be typ
 - If git would commit the env file (for example `--dotenv` pointing outside the tree, into a repository that doesn't ignore it), `pull` and `explode` warn.
 - A password rotated on the server updates `.env` on the next `pull`, and `diff` reports it by name only. The previous env file is kept in the tree's `.secrets/` (git-ignored, newest 5 only) whenever a value in it changes. An extracted secret inside a script survives server-side edits to the rest of that script.
 
-Secrets inside values are caught too: credentials in URLs and connection strings, `Authorization` headers, `createDatabaseConnection(…, 'password')` and `setPassword('…')` calls, password/key assignments in scripts (`password`, `dbPass`, `DB_PASS`, `apiKey`…), private keys, and AWS, GitHub, Slack and JWT tokens. If `pull` or `explode` finds one, it writes nothing and lists each finding by location and kind (never the value). Then either:
+Secrets inside values are caught too: credentials in URLs and connection strings, `Authorization` headers, `createDatabaseConnection(…, 'password')` and `setPassword('…')` calls, password/key assignments in scripts (`password`, `dbPass`, `DB_PASS`, `apiKey`…), private keys, and AWS, GitHub, Slack and JWT tokens. The name-based rules (assignments and `set…Password('…')` calls) skip script comments, JSDoc included, and literals that don't look like a credential: sample values (`changeit`, `changeme`, `password`, `secret`, `example`, runs of `x` or `*`, `<…>` placeholders, in any case) and values made mostly of whitespace or punctuation. The format rules (keys, tokens, URL credentials, `Authorization` headers) match in comments too, since a real key pasted into a comment is still a leak. If `pull` or `explode` finds one, it writes nothing and lists each finding by location and kind (never the value). Then either:
 
 - rerun with `--extract-secrets`, which replaces just the secret part with a placeholder, or
 - list a false positive in `channelvault.allow.json` (committed): `{ "ignore": [{ "location": "<as printed>", "kind": "assignment", "context": "<as printed>", "note": "why" }] }`. `context` identifies the surrounding text, so the entry stops applying if that text changes.
 
-`diff` redacts any such secret the server holds that the tree hasn't extracted. After extraction, a known secret value (8+ characters) that still appears in plain text elsewhere, where no rule matched, is reported as a warning naming the variable and location.
+`diff` redacts any such secret the server holds that the tree hasn't extracted. After extraction, a credential's value (8+ characters) that still appears in plain text elsewhere, where no rule matched, is reported as a warning: one line per variable, with how many places and the first three. Only credential variables are checked: those named like a credential field (`…PASSWORD`, `…TOKEN`, `…SECRET`, `…API_KEY`, `…PW`…, including the ones the rules above create) and configuration-map keys named that way. Other configuration-map values, such as hosts and IPs, are meant to appear in many places. To silence a variable you have checked, add it under `echo` in the same file:
+
+```json
+{
+  "ignore": [],
+  "echo": [{ "name": "CONFIG_MAP__SFTP_PASSWORD", "note": "why it is not a leak" }]
+}
+```
+
+A false positive that an earlier version already extracted stays in the tree as a placeholder, because a re-pull keeps placeholders that still resolve to the server's value. To undo one, put the literal from the env file back in place of its `{{env:NAME}}` placeholder in the tree, remove `NAME` from the env file, and check with `diff` that the tree still matches the server.
 
 ## Pushing
 

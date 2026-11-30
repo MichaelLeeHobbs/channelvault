@@ -73,7 +73,7 @@ import {
 } from './channelState.js';
 import { configMapKeyOf, placeholderNames, placeholderUse, redactKnownSecrets, render, templatize } from './secrets/index.js';
 import { backupEnvFile, ensureEnvIgnored, readEnvFile, updateEnvFile } from './secrets/envfile.js';
-import { findEchoes, formatFindings, scanSecrets, type AllowEntry } from './secrets/detect.js';
+import { findEchoes, formatEchoes, formatFindings, scanSecrets, type AllowEntry } from './secrets/detect.js';
 import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, defaultBackupDir, LEGACY_BACKUP_DIR, MANIFEST, numericVersion, originOf, originsIn, saveBackup, writePrivate } from './backup/index.js';
 import { readJson } from './json.js';
 import { forbiddenXmlChars, xmlSafetyProblem } from './xml/chars.js';
@@ -575,18 +575,27 @@ function scrub(text: string, secrets: ReadonlySet<string> = knownSecrets): strin
   return [...new Set(forms)].sort((a, b) => b.length - a.length).reduce((t, s) => t.split(s).join('<redacted>'), text);
 }
 
-/**
- * Write a fetched config into the tree with credentials swapped for
- * placeholders; their values go to the env file, never to the tree.
- */
 const ALLOW_FILE = 'channelvault.allow.json';
 
-/** Known false positives, committed with the tree: `{ "ignore": [{ "location", "kind", "note"? }] }`. */
-async function readAllow(root: string): Promise<AllowEntry[]> {
+interface AllowFile {
+  ignore: AllowEntry[];
+  /** Env variable names whose plain-text repeats are not warned about. */
+  echo: Set<string>;
+}
+
+/**
+ * Known false positives, committed with the tree:
+ * `{ "ignore": [{ "location", "kind", "context", "note"? }], "echo": [{ "name", "note"? }] }`.
+ */
+async function readAllow(root: string): Promise<AllowFile> {
   const file = path.join(root, ALLOW_FILE);
-  if (!existsSync(file)) return [];
-  const parsed = await readJson<{ ignore?: AllowEntry[] }>(file);
-  return parsed.ignore ?? [];
+  if (!existsSync(file)) return { ignore: [], echo: new Set() };
+  const parsed = await readJson<{ ignore?: AllowEntry[]; echo?: Array<{ name?: unknown }> }>(file);
+  const echo = parsed.echo ?? [];
+  if (!Array.isArray(echo) || echo.some((e) => typeof e?.name !== 'string')) {
+    fail(`${file}: "echo" must be a list of { "name": "<env variable>", "note": "why" } entries`, 'allow-invalid');
+  }
+  return { ignore: parsed.ignore ?? [], echo: new Set(echo.map((e) => e.name as string)) };
 }
 
 /**
@@ -598,9 +607,10 @@ async function writeTree(root: string, fetched: CanonicalConfig, source: string,
   const previousMeta = await preflightTree(root, envFile);
   const env = await loadEnv(envFile);
   const templated = templatize(fetched, await existingTree(root), env);
+  const allow = await readAllow(root);
   const scan = scanSecrets(templated.config, {
     mode: flags.extractSecrets ? 'extract' : 'find',
-    allow: await readAllow(root),
+    allow: allow.ignore,
     env: { ...env, ...templated.envUpdates },
   });
   if (scan.findings.length > 0 && !flags.extractSecrets) {
@@ -615,7 +625,7 @@ async function writeTree(root: string, fetched: CanonicalConfig, source: string,
   rememberSecrets(config, { ...env, ...envUpdates });
   // A known secret repeated somewhere no rule recognised is still in plain
   // text; say where (the env file's own values only, not all of process.env).
-  const echoes = findEchoes(config, { ...(await readEnvFile(envFile)), ...envUpdates });
+  const echoes = findEchoes(config, { ...(await readEnvFile(envFile)), ...envUpdates }).filter((e) => !allow.echo.has(e.name));
 
   const rel = path.relative(root, envFile);
   const envInTree = !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -648,9 +658,7 @@ async function writeTree(root: string, fetched: CanonicalConfig, source: string,
   if (updated > 0) process.stdout.write(`stored ${updated} secret value(s) in ${envFile}\n`);
   if (backup) process.stdout.write(`previous env file kept as ${backup}\n`);
   for (const note of templated.notes) process.stderr.write(`note: ${note}\n`);
-  for (const e of echoes) {
-    process.stderr.write(`warning: the value of ${e.name} also appears in plain text at ${e.where}\n`);
-  }
+  for (const line of formatEchoes(echoes)) process.stderr.write(`${line}\n`);
   if (existsSync(envFile) && gitWouldCommit(envFile)) {
     process.stderr.write(`warning: git does not ignore ${envFile}, so its secret values could be committed; add it to .gitignore\n`);
   }
@@ -1925,7 +1933,7 @@ addJsonFlag(addEnvFlag(addConnectionFlags(
   ];
   // Redact both sides the same way, so neither can print a secret and a raw
   // secret held on both sides doesn't read as a difference.
-  const allow = await readAllow(root);
+  const allow = (await readAllow(root)).ignore;
   // Line endings are normalised too: push ignores them because Mirth rewrites them on save.
   // So are revisions and timestamps, which Mirth bumps on any save or restore:
   // compare content, and report newer revisions separately.

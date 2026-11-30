@@ -2,6 +2,17 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Fewer false-positive secrets on `pull` and `explode`** ([#36](https://github.com/MichaelLeeHobbs/channelvault/issues/36)). The name-based rules (`password = '…'`, `setPassword('…')`) no longer match inside script comments, JSDoc `@example`s included, and skip literals that don't look like a credential: sample values such as `changeit`, `changeme`, `password`, `xxxx` or `<password>`, and values made mostly of whitespace or punctuation, such as a `'\n     =>'` log separator. The format rules (private keys, AWS keys, JWTs, GitHub and Slack tokens, URL credentials, `Authorization` headers) still match in comments. A false positive extracted by an earlier version stays in the tree; the README says how to undo one.
+- **"also appears in plain text" warnings cover credentials only, one line each.** They are checked for credential variables (named like a password, token or key, including configuration-map keys named that way), not every configuration-map value, so a host or IP used in a hundred channels no longer warns. Repeats collapse to one line per variable with a count and the first three places.
+
+### Added
+
+- `channelvault.allow.json` takes an `echo` list, `{ "echo": [{ "name": "CONFIG_MAP__…", "note": "why" }] }`, that silences the plain-text warning for those variables. An entry without a `name` is refused with `[allow-invalid]`.
+
 ## [0.3.0-rc.7] — 2026-11-30
 
 Release candidate, published under the npm `next` tag.

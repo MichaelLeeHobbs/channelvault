@@ -179,6 +179,16 @@ export function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key);
 }
 
+/**
+ * An env variable name that holds a credential: one `templatize` or the value
+ * rules derived from a credential (`…__PASSWORD`, `…__TOKEN_2`), or a
+ * configuration-map key named like one. Other configuration-map values are
+ * per-environment settings such as hosts and IPs.
+ */
+export function isCredentialName(name: string): boolean {
+  return SECRET_KEY.test(name.replace(/_?\d+$/, ''));
+}
+
 function isSecret(leaf: Leaf): boolean {
   if (leaf.section === 'configurationMap') return leaf.configMapKey !== undefined && leaf.key === 'value';
   return SECRET_KEY.test(leaf.key);

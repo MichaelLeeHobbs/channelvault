@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 
 import { CHANNEL_SCRIPT_KEYS, CODE_KEYS, type CanonicalConfig } from '../types.js';
-import { derivedName, hasPlaceholder, isSecretKey, mapLeaves, placeholder, type Env, type Leaf } from './index.js';
+import { derivedName, hasPlaceholder, isCredentialName, isSecretKey, mapLeaves, placeholder, type Env, type Leaf } from './index.js';
 
 export type SecretKind =
   | 'private-key'
@@ -105,13 +105,17 @@ const ASSIGNED = String.raw`["']?\s*[:=]\s*(?:[\w$.[\]'"]+\s*(?:\|\||\?\?)\s*)?(
 /** A connection-string value: up to the next delimiter, without surrounding spaces. */
 const CONN_VALUE = String.raw`([^;&'"\s](?:[^;&'"\n]*[^;&'"\s])?)`;
 
+interface TextSpan extends Span {
+  comment: boolean;
+}
+
 /**
  * String literals and comments of a script: where a connection string can
  * appear as text. Regex literals are not recognised, so a quote inside one
  * can shift what counts as a literal.
  */
-function textSpans(code: string): Span[] {
-  const out: Span[] = [];
+function textSpans(code: string): TextSpan[] {
+  const out: TextSpan[] = [];
   let i = 0;
   while (i < code.length) {
     const c = code[i]!;
@@ -119,12 +123,12 @@ function textSpans(code: string): Span[] {
     if (c === '/' && (next === '/' || next === '*')) {
       const close = next === '/' ? code.indexOf('\n', i) : code.indexOf('*/', i + 2);
       const end = close < 0 ? code.length : close;
-      out.push({ start: i + 2, end });
+      out.push({ start: i + 2, end, comment: true });
       i = end + 2;
     } else if (c === '"' || c === "'" || c === '`') {
       let j = i + 1;
       while (j < code.length && code[j] !== c && (c === '`' || code[j] !== '\n')) j += code[j] === '\\' ? 2 : 1;
-      out.push({ start: i + 1, end: Math.min(j, code.length) });
+      out.push({ start: i + 1, end: Math.min(j, code.length), comment: false });
       i = j + 1;
     } else {
       i += 1;
@@ -139,6 +143,40 @@ function outsideCode(spans: (value: string) => Span[]): (value: string, script: 
     script
       ? textSpans(value).flatMap((t) => spans(value.slice(t.start, t.end)).map((s) => ({ start: s.start + t.start, end: s.end + t.start })))
       : spans(value);
+}
+
+/**
+ * Apply `spans` to a whole data value, dropping what lies in a script's
+ * comments: a variable name next to a literal in a comment is documentation
+ * (a JSDoc `@example`, an "e.g."), not a credential.
+ */
+function outsideComments(spans: (value: string) => Span[]): (value: string, script: boolean) => Span[] {
+  return (value, script) => {
+    const found = spans(value);
+    if (!script || found.length === 0) return found;
+    const comments = textSpans(value).filter((t) => t.comment);
+    return found.filter((s) => !comments.some((c) => s.start < c.end && c.start - 2 < s.end));
+  };
+}
+
+const SAMPLE_VALUE = /^(?:changeit|changeme|password|secret|example|x{3,}|\*{3,}|<[^<>]*>)$/i;
+
+/**
+ * A literal a name-based rule found looks like a credential: not a sample
+ * value, and letters or digits make up a fair part of it, so a log separator
+ * such as `'\n     =>'` is not one. Escape sequences count as punctuation.
+ */
+function credentialLike(secret: string): boolean {
+  if (SAMPLE_VALUE.test(secret.trim())) return false;
+  const text = secret.replace(/\\./g, '\u0000');
+  const alnum = text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+  return alnum >= 3 && alnum * 3 >= text.length;
+}
+
+/** A name-based rule: matches of capture group 2 of `re` in code, that look like a credential. */
+function nameRule(re: RegExp): (value: string, script: boolean) => Span[] {
+  const spans = regexSpans(re, 2);
+  return outsideComments((value) => spans(value).filter((s) => credentialLike(value.slice(s.start, s.end))));
 }
 
 // Earlier rules win where spans overlap: a private key block may contain text
@@ -183,7 +221,7 @@ const RULES: Rule[] = [
   {
     kind: 'assignment',
     suffix: 'PASSWORD',
-    spans: regexSpans(new RegExp(`(?<![\\w$])[\\w$]*?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token)${ASSIGNED}`, 'gi'), 2),
+    spans: nameRule(new RegExp(`(?<![\\w$])[\\w$]*?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token)${ASSIGNED}`, 'gi')),
   },
   // `pass` as a whole name or a word boundary within one (pass, dbPass,
   // DB_PASS, sftp_pass), case-sensitive so bypass and compass don't match,
@@ -191,13 +229,13 @@ const RULES: Rule[] = [
   {
     kind: 'assignment',
     suffix: 'PASSWORD',
-    spans: regexSpans(new RegExp(`(?<![\\w$])(?:pass|PASS|[\\w$]*[a-z0-9](?<!(?:[bB]y|[fF]irst|[sS]econd|[tT]hird|[lL]ast|[nN]ext|[oO]ne|[sS]ingle|[mM]ulti|[eE]very|[cC]om|[sS]ur|[oO]ver|[uU]nder))(?:Pass|PASS)|[\\w$]*_(?:pass|PASS))${ASSIGNED}`, 'g'), 2),
+    spans: nameRule(new RegExp(`(?<![\\w$])(?:pass|PASS|[\\w$]*[a-z0-9](?<!(?:[bB]y|[fF]irst|[sS]econd|[tT]hird|[lL]ast|[nN]ext|[oO]ne|[sS]ingle|[mM]ulti|[eE]very|[cC]om|[sS]ur|[oO]ver|[uU]nder))(?:Pass|PASS)|[\\w$]*_(?:pass|PASS))${ASSIGNED}`, 'g')),
   },
   // conn.setPassword('literal'), props.setApiKey("literal")…
   {
     kind: 'setter-call',
     suffix: 'PASSWORD',
-    spans: regexSpans(/\bset[A-Za-z]*(?:Password|Passwd|Passphrase|Secret|Token|ApiKey)\s*\(\s*(["'])([^"'\n]{4,})\1\s*\)/g, 2),
+    spans: nameRule(/\bset[A-Za-z]*(?:Password|Passwd|Passphrase|Secret|Token|ApiKey)\s*\(\s*(["'])([^"'\n]{4,})\1\s*\)/g),
   },
 ];
 
@@ -343,15 +381,24 @@ export function scanSecrets(config: CanonicalConfig, opts: { mode: ScanMode; all
   return { config: out, findings, envUpdates };
 }
 
+export interface Echo {
+  name: string;
+  where: string;
+}
+
 /**
- * Known secret values that still appear verbatim somewhere in `config`: a
- * repeat no rule recognised (a default argument, a URL fragment). Values
- * shorter than 8 characters are skipped; short ones such as a database name
- * reused as a password match too much ordinary text.
+ * Known credential values that still appear verbatim somewhere in `config`: a
+ * repeat no rule recognised (a default argument, a URL fragment). Only
+ * credential names count ({@link isCredentialName}): a host or IP in the
+ * configuration map is meant to be used in many places. Values shorter than 8
+ * characters are skipped; short ones such as a database name reused as a
+ * password match too much ordinary text.
  */
-export function findEchoes(config: CanonicalConfig, secrets: Env): Array<{ name: string; where: string }> {
-  const values = Object.entries(secrets).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].length >= 8);
-  const out: Array<{ name: string; where: string }> = [];
+export function findEchoes(config: CanonicalConfig, secrets: Env): Echo[] {
+  const values = Object.entries(secrets).filter(
+    (e): e is [string, string] => typeof e[1] === 'string' && e[1].length >= 8 && isCredentialName(e[0]),
+  );
+  const out: Echo[] = [];
   if (values.length === 0) return out;
   mapLeaves(config, (value, leaf) => {
     for (const [name, secret] of values) {
@@ -360,6 +407,17 @@ export function findEchoes(config: CanonicalConfig, secrets: Env): Array<{ name:
     return value;
   });
   return out;
+}
+
+/** One warning line per name, in first-seen order, listing at most `shown` sites. */
+export function formatEchoes(echoes: Echo[], shown = 3): string[] {
+  const byName = new Map<string, string[]>();
+  for (const e of echoes) byName.set(e.name, [...(byName.get(e.name) ?? []), e.where]);
+  return [...byName].map(([name, sites]) => {
+    const listed = sites.slice(0, shown).join('; ');
+    const where = sites.length === 1 ? `at ${listed}` : `in ${sites.length} places: ${listed}${sites.length > shown ? `; and ${sites.length - shown} more` : ''}`;
+    return `warning: the value of ${name} also appears in plain text ${where}`;
+  });
 }
 
 export function formatFindings(findings: Finding[]): string {
