@@ -590,7 +590,10 @@ interface AllowFile {
 async function readAllow(root: string): Promise<AllowFile> {
   const file = path.join(root, ALLOW_FILE);
   if (!existsSync(file)) return { ignore: [], echo: new Set() };
-  const parsed = await readJson<{ ignore?: AllowEntry[]; echo?: Array<{ name?: unknown }> }>(file);
+  const parsed = await readJson<{ ignore?: AllowEntry[]; echo?: Array<{ name?: unknown }> } | null>(file);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    fail(`${file} must be a JSON object: { "ignore": [...], "echo": [...] }`, 'allow-invalid');
+  }
   const echo = parsed.echo ?? [];
   if (!Array.isArray(echo) || echo.some((e) => typeof e?.name !== 'string')) {
     fail(`${file}: "echo" must be a list of { "name": "<env variable>", "note": "why" } entries`, 'allow-invalid');

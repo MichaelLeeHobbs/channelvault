@@ -426,6 +426,16 @@ describe('repeats of a known secret', () => {
     channels: { channel: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: `Feed ${i}`, deployScript: script(i) })) },
   });
 
+  it.each(['CONFIG_MAP__BYPASS', 'CONFIG_MAP__TOKEN_URL', 'CONFIG_MAP__SFTP_HOST'])('does not treat %s as a credential name', (name) => {
+    expect(findEchoes(withScript("login('Hunter22!x');"), { [name]: 'Hunter22!x' })).toEqual([]);
+  });
+
+  it('counts a site once when two leaves share its labels', () => {
+    expect(formatEchoes([{ name: 'A_TOKEN', where: 'F › s' }, { name: 'A_TOKEN', where: 'F › s' }])).toEqual([
+      'warning: the value of A_TOKEN also appears in plain text at F › s',
+    ]);
+  });
+
   it('ignores a configuration-map setting used in many places, such as an IP (#36)', () => {
     const cfg = channels(110, () => "var remoteAddress = '10.20.30.40';");
     expect(findEchoes(cfg, { CONFIG_MAP__XRANMIP: '10.20.30.40' })).toEqual([]);
@@ -436,7 +446,16 @@ describe('repeats of a known secret', () => {
     expect(findEchoes(cfg, { CONFIG_MAP__HANFORDSFTPUSERNAME: 'hanford_sftp_svc' })).toEqual([]);
   });
 
-  it.each(['CONFIG_MAP__SFTP_PASSWORD', 'CONFIG_MAP__APIKEY', 'LAB_FEED__DEPLOYSCRIPT__PASSWORD_2', 'CONFIG_MAP__DB_PASSWORD2'])(
+  it.each([
+    'CONFIG_MAP__SFTP_PASSWORD',
+    'CONFIG_MAP__APIKEY',
+    'LAB_FEED__DEPLOYSCRIPT__PASSWORD_2',
+    'CONFIG_MAP__DB_PASSWORD2',
+    'CONFIG_MAP__SFTP_PASS',
+    'CONFIG_MAP__DBPASS',
+    'CONFIG_MAP__SFTP_PASSWORD_PROD',
+    'CONFIG_MAP__LDAP_CREDENTIAL',
+  ])(
     'still reports a credential name: %s',
     (name) => {
       expect(findEchoes(withScript("login('Hunter22!x');"), { [name]: 'Hunter22!x' })).toEqual([{ name, where: 'Lab Feed › deployScript' }]);
@@ -490,6 +509,18 @@ describe('false positives from a real pull (#36)', () => {
     'ignores a value that is mostly punctuation or whitespace: %s',
     (script) => none(script),
   );
+
+  it.each([
+    ['a regex holding /*', "var base = url.replace(/\\/*$/, '');\nvar password = 'Hunter22!prod';"],
+    ['a regex holding //', "if (/^https?:\\/\\//.test(u)) { var password = 'Hunter22!prod'; }"],
+    ['an E4X URL', "var u = <url>http://h</url>; var password = 'Hunter22!prod';"],
+  ])('still finds a credential in code after %s', (_label, script) => {
+    expect(scanSecrets(withScript(script), { mode: 'find' }).findings.map((f) => f.kind)).toEqual(['assignment']);
+  });
+
+  it.each(["var password = 'p@$$';", "var password = '#$%!@^&1';"])('still finds a password made mostly of symbols: %s', (script) => {
+    expect(scanSecrets(withScript(script), { mode: 'find' }).findings.map((f) => f.kind)).toEqual(['assignment']);
+  });
 
   it('still finds a credential assigned in code next to a comment', () => {
     const script = "// the password below is rotated monthly\nvar password = 'P@$$w0rd!'; // TODO: move";

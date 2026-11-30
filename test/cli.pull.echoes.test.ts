@@ -71,9 +71,12 @@ describe('pull: plain-text repeats of known values', () => {
     expect(warnings(r.stderr)).toEqual([]);
   });
 
-  it('refuses an "echo" entry without a name', async () => {
+  it.each([
+    ['an "echo" entry without a name', { echo: ['CONFIG_MAP__SFTP_PASSWORD'] }],
+    ['a file that is not an object', null],
+  ])('refuses %s', async (_label, allow) => {
     expect((await pull()).status).toBe(0);
-    await writeFile(path.join(tree, 'channelvault.allow.json'), JSON.stringify({ echo: ['CONFIG_MAP__SFTP_PASSWORD'] }));
+    await writeFile(path.join(tree, 'channelvault.allow.json'), JSON.stringify(allow));
     const r = await pull();
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('[allow-invalid]');

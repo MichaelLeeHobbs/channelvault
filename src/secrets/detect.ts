@@ -114,13 +114,13 @@ interface TextSpan extends Span {
  * appear as text. Regex literals are not recognised, so a quote inside one
  * can shift what counts as a literal.
  */
-function textSpans(code: string): TextSpan[] {
+function textSpans(code: string, strictComments = false): TextSpan[] {
   const out: TextSpan[] = [];
   let i = 0;
   while (i < code.length) {
     const c = code[i]!;
     const next = code[i + 1];
-    if (c === '/' && (next === '/' || next === '*')) {
+    if (c === '/' && (next === '/' || next === '*') && (!strictComments || i === 0 || /[\s;{}(),]/.test(code[i - 1]!))) {
       const close = next === '/' ? code.indexOf('\n', i) : code.indexOf('*/', i + 2);
       const end = close < 0 ? code.length : close;
       out.push({ start: i + 2, end, comment: true });
@@ -148,13 +148,15 @@ function outsideCode(spans: (value: string) => Span[]): (value: string, script: 
 /**
  * Apply `spans` to a whole data value, dropping what lies in a script's
  * comments: a variable name next to a literal in a comment is documentation
- * (a JSDoc `@example`, an "e.g."), not a credential.
+ * (a JSDoc `@example`, an "e.g."), not a credential. A comment must start
+ * where one can follow code (line start, whitespace, `;{}(),`), so the `/*` in
+ * `/\/*$/` or the `//` in an E4X `<url>http://h</url>` doesn't hide the code after it.
  */
 function outsideComments(spans: (value: string) => Span[]): (value: string, script: boolean) => Span[] {
   return (value, script) => {
     const found = spans(value);
     if (!script || found.length === 0) return found;
-    const comments = textSpans(value).filter((t) => t.comment);
+    const comments = textSpans(value, true).filter((t) => t.comment);
     return found.filter((s) => !comments.some((c) => s.start < c.end && c.start - 2 < s.end));
   };
 }
@@ -163,14 +165,16 @@ const SAMPLE_VALUE = /^(?:changeit|changeme|password|secret|example|x{3,}|\*{3,}
 
 /**
  * A literal a name-based rule found looks like a credential: not a sample
- * value, and letters or digits make up a fair part of it, so a log separator
- * such as `'\n     =>'` is not one. Escape sequences count as punctuation.
+ * value, holds a letter or digit, and is not mostly whitespace and escape
+ * sequences, so a log separator such as `'\n     =>'` is not one. Symbols
+ * alone don't disqualify it: `p@$$` is a password.
  */
 function credentialLike(secret: string): boolean {
   if (SAMPLE_VALUE.test(secret.trim())) return false;
-  const text = secret.replace(/\\./g, '\u0000');
-  const alnum = text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-  return alnum >= 3 && alnum * 3 >= text.length;
+  const escapes = secret.match(/\\./g)?.length ?? 0;
+  const text = secret.replace(/\\./g, '');
+  const blank = escapes + (text.match(/\s/g)?.length ?? 0);
+  return /[\p{L}\p{N}]/u.test(text) && blank * 2 < text.length + escapes;
 }
 
 /** A name-based rule: matches of capture group 2 of `re` in code, that look like a credential. */
@@ -412,7 +416,10 @@ export function findEchoes(config: CanonicalConfig, secrets: Env): Echo[] {
 /** One warning line per name, in first-seen order, listing at most `shown` sites. */
 export function formatEchoes(echoes: Echo[], shown = 3): string[] {
   const byName = new Map<string, string[]>();
-  for (const e of echoes) byName.set(e.name, [...(byName.get(e.name) ?? []), e.where]);
+  for (const e of echoes) {
+    const sites = byName.get(e.name) ?? [];
+    if (!sites.includes(e.where)) byName.set(e.name, [...sites, e.where]);
+  }
   return [...byName].map(([name, sites]) => {
     const listed = sites.slice(0, shown).join('; ');
     const where = sites.length === 1 ? `at ${listed}` : `in ${sites.length} places: ${listed}${sites.length > shown ? `; and ${sites.length - shown} more` : ''}`;
