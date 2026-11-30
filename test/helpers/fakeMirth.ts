@@ -19,6 +19,19 @@ function asXmlShape(value: Json): Json {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.startsWith('@') && !k.startsWith('@_') ? `@_${k.slice(1)}` : k, asXmlShape(v)]));
 }
 
+/** From-state to to-state for each action. Anything else changes nothing and still answers 204, as Mirth 4.5.2 does. */
+const STATE_MOVES: Record<string, Record<string, string>> = {
+  pause: { STARTED: 'PAUSED', PAUSED: 'PAUSED' },
+  resume: { PAUSED: 'STARTED', STARTED: 'STARTED' },
+  stop: { STARTED: 'STOPPED', PAUSED: 'STOPPED', STOPPED: 'STOPPED' },
+  start: { STOPPED: 'STARTED', STARTED: 'STARTED' },
+};
+
+function channelsIn(config: CanonicalConfig): Obj[] {
+  const raw = (config['channels'] as Obj | undefined)?.['channel'];
+  return (Array.isArray(raw) ? raw : raw ? [raw] : []) as Obj[];
+}
+
 export interface FakeRequest { method: string; path: string; body: string; query: Record<string, string> }
 /** `body` is sent as JSON; `raw` is sent as-is (plain text, XML). */
 export interface FakeResponse { status: number; body?: unknown; raw?: string }
@@ -32,6 +45,8 @@ export interface FakeMirth {
   writes: FakeRequest[];
   requests: FakeRequest[];
   deployed: Set<string>;
+  /** Runtime state of deployed channels; a deployed channel missing here is STARTED. */
+  states: Map<string, string>;
   /** What GET /server/id returns: fixed per installation, untouched by a configuration restore. */
   serverId: string;
   onRequest?: (request: FakeRequest) => FakeResponse | void | Promise<FakeResponse | void>;
@@ -39,7 +54,7 @@ export interface FakeMirth {
 }
 
 export async function startFakeMirth(config: CanonicalConfig): Promise<FakeMirth> {
-  const state: FakeMirth = { port: 0, config: structuredClone(config), writes: [], requests: [], deployed: new Set(), serverId: randomUUID(), close: async () => undefined };
+  const state: FakeMirth = { port: 0, config: structuredClone(config), writes: [], requests: [], deployed: new Set(), states: new Map(), serverId: randomUUID(), close: async () => undefined };
   const standaloneTemplates = new Map<string, Obj>();
   const rememberTemplates = () => {
     for (const t of librariesOf(state.config).flatMap(templatesOf)) standaloneTemplates.set(String(t.id), t);
@@ -101,7 +116,21 @@ export async function startFakeMirth(config: CanonicalConfig): Promise<FakeMirth
         return json(200, { boolean: true });
       }
       if (req.method === 'GET' && url.pathname === '/api/channels/statuses') {
-        return json(200, { list: { dashboardStatus: [...state.deployed].map(channelId => ({ channelId })) } });
+        const statuses = [...state.deployed].map(channelId => ({ channelId, name: channelsIn(state.config).find(c => c['id'] === channelId)?.['name'] ?? channelId, state: state.states.get(channelId) ?? 'STARTED' }));
+        // Mirth sends a lone element as an object, and no elements as an empty string.
+        return json(200, { list: statuses.length === 0 ? '' : { dashboardStatus: statuses.length === 1 ? statuses[0] : statuses } });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/channels/idsAndNames') {
+        const entries = channelsIn(state.config).map(c => ({ string: [c['id'], c['name']] }));
+        return json(200, { map: entries.length === 0 ? '' : { entry: entries.length === 1 ? entries[0] : entries } });
+      }
+      const stateMatch = /^\/api\/channels\/([^/]+)\/_(pause|resume|stop|start)$/.exec(url.pathname);
+      if (stateMatch && req.method === 'POST') {
+        const id = decodeURIComponent(stateMatch[1]!);
+        const next = state.deployed.has(id) ? STATE_MOVES[stateMatch[2]!]![state.states.get(id) ?? 'STARTED'] : undefined;
+        if (next) state.states.set(id, next);
+        res.writeHead(204);
+        return res.end();
       }
       const templateMatch = /^\/api\/codeTemplates\/([^/]+)$/.exec(url.pathname);
       if (templateMatch) {
@@ -145,6 +174,7 @@ export async function startFakeMirth(config: CanonicalConfig): Promise<FakeMirth
         if (match[2] && req.method === 'POST') {
           if (index < 0) return json(404, { error: 'No such channel' });
           state.deployed.add(id);
+          state.states.set(id, 'STARTED');
           return json(200, {});
         }
         if (req.method === 'GET') return json(200, { channel: channels[index] ?? null });

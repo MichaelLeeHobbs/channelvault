@@ -2,6 +2,15 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-rc.7] — 2026-11-30
+
+Release candidate, published under the npm `next` tag.
+
+### Added
+
+- **`channel pause|resume|stop|start <dir> <channel...>`** change channels' runtime state on the server ([#34](https://github.com/MichaelLeeHobbs/channelvault/issues/34)). Channels are named by exact name or id; a name matching no channel or several is refused (`[channel-unknown]`, `[channel-ambiguous]`). They follow push's safety model: the tree's installation binding, a typed `--profile`, and a prompt unless `--yes`. Channels already in the target state, not deployed, or needing another action are skipped and listed; one in transition is refused (`[channel-busy]`). The state is read back afterwards, since Mirth answers success even when it changed nothing, and an undo command reverses exactly what changed. `--plan-only` (with `--json`) lists each channel's current and target state.
+- **`push --pause <channel>`** (repeatable) pauses the named channels right before the push writes, and resumes them after the push and any redeploy, also when the push fails. It refuses a channel the push redeploys, and `--whole-server --deploy`, since a redeploy starts the channel again at once. A channel it can't resume is reported with the command that resumes it, and the push exits 1. With `--plan-only` it shows what it would pause (`pause` in `--json`).
+
 ## [0.3.0-rc.6] — 2026-11-27
 
 Release candidate, published under the npm `next` tag.
@@ -156,6 +165,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[0.3.0-rc.7]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.7
 [0.3.0-rc.6]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.6
 [0.3.0-rc.5]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.5
 [0.3.0-rc.4]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.4

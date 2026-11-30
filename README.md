@@ -77,6 +77,7 @@ channelvault diff <dir>                     # tree vs live server
 channelvault status <dir>                   # summary of a tree
 channelvault backup                         # live server -> ~/.channelvault/backups/<server>-<UTC time>.xml
 channelvault restore [file]                 # backup -> live server (default: newest of this server)
+channelvault channel pause|resume|stop|start <dir> <channel...>   # runtime state (see Channel runtime state)
 channelvault profile list|add|set|set-password|remove|check|repin   # saved connections (see Connection profiles)
 ```
 
@@ -84,11 +85,12 @@ channelvault profile list|add|set|set-password|remove|check|repin   # saved conn
 
 `diff` exits 0 when the tree matches the server, 1 when they differ, and 2 on any error (including a bad flag), so a scheduled drift check can tell drift from an outage. It compares content: Mirth bumps revision numbers and timestamps on any save (even an unchanged one in the Administrator) and on a restore, so those are reported as a note ("pull to update the tree's baseline") and don't count as differences. When a `{{env:NAME}}` placeholder at a value the server also holds can't be filled, from the env file or the environment, `diff` exits 2 rather than reporting every secret as drift: `[env-missing]` when the env file it looked for doesn't exist (the message names it), `[env-incomplete]` naming the variables an existing env file lacks. Pass `--dotenv`, or set the profile's `dotenv`. A placeholder used only by a resource the server doesn't have yet (a new channel) is named in a note instead.
 
-For scripts, CI and AI agents, `status`, `diff` and `push --plan-only` take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
+For scripts, CI and AI agents, `status`, `diff`, `push --plan-only` and `channel <action> --plan-only` take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
 
 - `status --json`: `{ root, source, pulledAt, engineVersion, serverId, connection, counts }`. Without connecting, `connection` says which profile a read would use and whether its password is configured (`{ profile, url, user, source, passwordConfigured }`), or why there is none (`{ problem }`).
 - `diff --json`: `{ clean, serverId, connection, files: [{ path, change }], secretDrift, staleRevisions, notes, patch }`, where `change` is `modified`, `only-in-tree` or `only-on-server` and `patch` is the redacted unified diff.
-- `push --plan-only --json`: `{ target, mode, serverId, connection, changes: [{ kind, op, id, label }], conflicts, serverOnly, notPushed, wouldStop }` (plus `redeploy` and `notRedeployed` with `--deploy`). `wouldStop` lists what would refuse a real push with the same flags, such as unconfirmed deletions or conflicts.
+- `push --plan-only --json`: `{ target, mode, serverId, connection, changes: [{ kind, op, id, label }], conflicts, serverOnly, notPushed, wouldStop }` (plus `redeploy` and `notRedeployed` with `--deploy`, and `pause` with `--pause`, as in `channel`'s `channels`). `wouldStop` lists what would refuse a real push with the same flags, such as unconfirmed deletions or conflicts.
+- `channel <action> --plan-only --json`: `{ action, target, serverId, connection, channels: [{ id, name, state, target, change, note? }], wouldStop }`, where `state` is the channel's state now (`STARTED`, `PAUSED`, `STOPPED`, `UNDEPLOYED`, or a transition such as `STARTING`), `target` the state the action leaves it in, and `note` why a channel with `change: false` is skipped.
 - `connection` in a live command's document is `{ profile, url, user, source, passwordSource, serverId, tlsFingerprint, insecure, envFile }`, never the password. Without `--json`, live commands print the same as one `connection:` line on stderr after verifying the server.
 
 `pull` and `explode` replace `server/`, `channels/`, `codeTemplates/` and `channelGroups/` in `<dir>`, so they refuse a directory that has any of those but no `channelvault.json`, an unreadable `channelvault.json`, or a `--dotenv` file inside one of those directories. All of this is checked before anything is written.
@@ -165,6 +167,25 @@ channelvault push ./mirth --config-map-key HL7_TEXT_LEGACY  # just this configur
 - Before it changes anything, `push` backs up the server (see below) and prints a configuration undo command with the original target (`--profile <name>`, or the host, port, user and TLS options), and the backup directory. It includes `--overwrite-config-map` when the push overwrites that map. Passwords are omitted; without a profile, supply the server's credential through `MIRTH_PASS`. `--no-backup` skips the backup. Backups do not capture runtime deployment state; review targeted redeployment separately after a configuration undo.
 - Without a terminal, `push` needs `--yes`.
 - `--plan-only` shows the plan and what would stop it, and changes nothing: no prompt, no backup, no writes. It works without a terminal.
+- **`--pause <channel>`** (repeatable) pauses those channels while the push writes and deploys, so messages wait upstream instead of reaching a channel mid-redeploy, then resumes them. Name the upstream channels (the routers that feed the ones you push). It pauses them after the prompt, the backup and the last checks, right before the first write, and resumes them in a `finally`: a failed push resumes them too. A channel that wasn't running (stopped, already paused, not deployed) is skipped and left alone, and one running again by the end is left as it is. A redeploy restarts a channel at once, so `--pause` refuses a channel the push redeploys, and `--whole-server --deploy` (which redeploys every channel). A channel that can't be paused stops the push before it writes anything. One it can't resume, or that is still changing state at the end, is reported with the `channel resume` command that resumes it, and the push exits 1. With `--plan-only` it only shows what it would pause. If the process is killed mid-push, nothing resumes them: check the dashboard.
+
+## Channel runtime state
+
+`channel pause`, `resume`, `stop` and `start` change channels' runtime state on the server, as the Administrator's dashboard buttons do. They don't change the saved configuration (`"enabled"` in `channel.json` is that).
+
+```
+channelvault channel pause ./mirth "ADT Router" "Lab Router" --profile prod --plan-only
+channelvault channel pause ./mirth "ADT Router" "Lab Router" --profile prod
+channelvault channel resume ./mirth "ADT Router" "Lab Router" --profile prod
+```
+
+- Pausing stops a channel's source from reading, so new messages wait upstream, while messages already queued keep flowing. Stopping stops the whole channel.
+- Each channel is named by its exact name or id on the server; a name that matches no channel, or several, is refused (`[channel-unknown]`, `[channel-ambiguous]`) before anything changes.
+- They are real writes, with push's safety model: the server must be the tree's installation, a profile must be typed (`--profile`) rather than picked by the tree, and they ask before acting unless `--yes` (without a terminal, `--yes` is required).
+- A channel already in the target state, or not deployed, is skipped and listed. So is one a different action fits: `pause` skips a stopped channel, `resume` a stopped one (start it instead), and `start` a paused one (resume it instead). A channel in transition (`STARTING`, `PAUSING`, ...) is refused (`[channel-busy]`). If a channel's state changes while the prompt is open, nothing is changed (`[channel-state-changed]`).
+- Mirth answers success even when it didn't change a channel, so the state is read back afterwards; a channel that didn't move is reported and the command exits 1, as it does when the states can't be read back.
+- After acting it prints an undo command that reverses exactly what changed, with the same connection options (passwords omitted). A channel stopped from paused is undone by a `start` followed by a `pause`.
+- `--plan-only` lists each channel with its current and target state and what would stop the command, and changes nothing.
 
 ## Backups
 
@@ -213,7 +234,7 @@ An agent can safely edit a tree and check its work. Pushing, restoring and anyth
 - `{{env:NAME}}` is a placeholder for a secret kept outside git. Never replace one with a real value, and never read, print or copy `.env`, `.secrets/`, `.backup/`, `~/.channelvault/credentials`, a profile's env file or `~/.channelvault/backups/`.
 - channelvault finds the server itself: the tree's `channelvault.json` names its installation, and the matching connection profile supplies the login. Don't pass `--host`, `--pass` or `--insecure`, and don't set `MIRTH_*` variables. If a command fails with a reason code such as `[no-connection]`, `[no-password]`, `[env-missing]`, `[env-incomplete]` or `[tls-pin-mismatch]`, stop and tell a person; only they can add, change or remove a profile, set its password or repin its certificate.
 - Check your work with `channelvault diff mirth --json` (exit 0: matches the server, 1: differs) and `channelvault push mirth --plan-only --json`, which shows what a push would change and `wouldStop` reasons.
-- Do not run `channelvault push` (other than with `--plan-only`), `restore` or `pull`, and never pass `--force`, `--allow-deletes` or `--yes`. Summarise the plan and let a person push.
+- Do not run `channelvault push` (other than with `--plan-only`), `restore`, `pull` or `channel pause|resume|stop|start`, and never pass `--force`, `--allow-deletes` or `--yes`. Summarise the plan and let a person push.
 ```
 
 If the agent is Claude Code, back those instructions with deny rules in the repository's committed `.claude/settings.json`. They guide the agent's tools; they are not an operating-system boundary, since a program running as you can still read the files:
@@ -229,13 +250,17 @@ If the agent is Claude Code, back those instructions with deny rules in the repo
       "Bash(channelvault profile set-password:*)",
       "Bash(channelvault profile remove:*)",
       "Bash(channelvault profile repin:*)",
-      "Bash(channelvault restore:*)"
+      "Bash(channelvault restore:*)",
+      "Bash(channelvault channel pause:*)",
+      "Bash(channelvault channel resume:*)",
+      "Bash(channelvault channel stop:*)",
+      "Bash(channelvault channel start:*)"
     ]
   }
 }
 ```
 
-`profile add`, `set`, `set-password`, `remove` and `repin` refuse to run without a terminal anyway; the deny rules stop an agent from trying to drive them another way.
+`profile add`, `set`, `set-password`, `remove` and `repin` refuse to run without a terminal anyway; the deny rules stop an agent from trying to drive them another way. The `channel` rules also block their `--plan-only` form, which an agent rarely needs: `push --pause <channel> --plan-only --json` shows the same states.
 
 ## Local test server
 

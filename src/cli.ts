@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { Command, CommanderError } from 'commander';
@@ -67,6 +68,9 @@ import {
   type ConfigMapPlan,
 } from './push/configMap.js';
 import { readConfigMapBaseline, writeConfigMapBaseline } from './configMapBaselines.js';
+import {
+  ChannelNameError, isSettled, planStateChange, resolveChannels, STATE_ACTIONS, UNDEPLOYED, undoSteps, type ChannelRef, type StateAction, type StatePlan, type StateRow,
+} from './channelState.js';
 import { configMapKeyOf, placeholderNames, placeholderUse, redactKnownSecrets, render, templatize } from './secrets/index.js';
 import { backupEnvFile, ensureEnvIgnored, readEnvFile, updateEnvFile } from './secrets/envfile.js';
 import { findEchoes, formatFindings, scanSecrets, type AllowEntry } from './secrets/detect.js';
@@ -279,17 +283,19 @@ function shellArgument(value: string): string {
   return process.platform === 'win32' ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** The options that reach `conn` again, shell-quoted; never the password. */
+function connectionArgs(conn: Connection): string[] {
+  if (conn.profile) return ['--profile', shellArgument(conn.profile)];
+  const args = ['--host', shellArgument(conn.host), '--port', String(conn.port), '--user', shellArgument(conn.user)];
+  if (!conn.https) args.push('--no-https');
+  if (conn.tlsFingerprint) args.push('--tls-fingerprint', conn.tlsFingerprint);
+  else if (conn.insecure) args.push('--insecure');
+  return args;
+}
+
 /** Never `--yes`: an undo is a whole-server replace and gets its own review. */
 function undoCommand(file: string, conn: Connection, flags: BackupFlags & { overwriteConfigMap?: boolean }): string {
-  const args = ['channelvault', 'restore', shellArgument(file)];
-  if (conn.profile) {
-    args.push('--profile', shellArgument(conn.profile));
-  } else {
-    args.push('--host', shellArgument(conn.host), '--port', String(conn.port), '--user', shellArgument(conn.user));
-    if (!conn.https) args.push('--no-https');
-    if (conn.tlsFingerprint) args.push('--tls-fingerprint', conn.tlsFingerprint);
-    else if (conn.insecure) args.push('--insecure');
-  }
+  const args = ['channelvault', 'restore', shellArgument(file), ...connectionArgs(conn)];
   args.push('--backup-dir', shellArgument(backupDirOf(flags)));
   if (flags.overwriteConfigMap) args.push('--overwrite-config-map');
   return args.join(' ');
@@ -864,6 +870,7 @@ function reportPlanOnly(
       serverOnly: plan.serverOnly,
       notPushed: plan.notPushed,
       ...(extra.redeploy ? { redeploy: extra.redeploy, notRedeployed: extra.notRedeployed ?? [] } : {}),
+      ...(live.pause ? { pause: live.pause.rows } : {}),
       wouldStop: problems,
     });
     return;
@@ -877,6 +884,8 @@ interface Live {
   conn: Connection;
   serverId: string;
   envFile?: string;
+  /** push --pause: the channels paused around the writes. */
+  pause?: PauseDuringPush;
 }
 
 interface PushFlags extends ConnectionFlags, BackupFlags, JsonFlags {
@@ -888,6 +897,7 @@ interface PushFlags extends ConnectionFlags, BackupFlags, JsonFlags {
   yes?: boolean;
   overwriteConfigMap?: boolean;
   configMapKey?: string[];
+  pause?: string[];
 }
 
 const mapKeyLabel = (key: string): string => `configuration-map key "${key}"`;
@@ -963,7 +973,7 @@ async function scopedPush(
   }
   const mapChanged = mapPlan.changes.map((c) => c.id);
   const shown = withConfigMap(plan, mapPlan);
-  const problems = [...await bindingProblems(root, live.serverId), ...planProblems(shown, flags), ...await xmlProblems(root, local)];
+  const problems = [...await bindingProblems(root, live.serverId), ...planProblems(shown, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
   const names = new Map(
     [...channelsOf(remote), ...channelsOf(local)].map((c) => [String(c['id']), String(c['name'])] as const),
   );
@@ -974,6 +984,11 @@ async function scopedPush(
   const deployed = flags.deploy && plan.deployIds.length > 0 ? await client.getDeployedChannelIds() : new Set<string>();
   const toDeploy = plan.deployIds.filter((id) => deployed.has(id));
   const notDeployed = flags.deploy ? plan.deployIds.filter((id) => !deployed.has(id)) : [];
+  // A redeploy starts the channel again at once, so pausing it would protect nothing.
+  const pausedAndRedeployed = (live.pause?.rows ?? []).filter((r) => r.change && toDeploy.includes(r.id)).map((r) => r.name);
+  if (pausedAndRedeployed.length) {
+    problems.push(`--pause names channels this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
+  }
 
   if (flags.planOnly && flags.json) {
     const redeploy = flags.deploy ? { redeploy: toDeploy.map(nameOf), notRedeployed: notDeployed.map(nameOf) } : {};
@@ -1032,6 +1047,7 @@ async function scopedPush(
     fail(`changed on the server during backup: ${changedDuringBackup.join(', ')}; pull and try again`);
   }
   await assertBinding(client, root);
+  await live.pause?.pause();
   // Before the resources: a channel saved or redeployed by this push may read the new key.
   if (mapChanged.length > 0) await pushConfigMapKeys(client, local, afterBackup, mapKeys, mapChanged, mapBaseline, live.serverId, flags);
   const result = await applyPlan(client, plan, local, afterBackup, scope, { force: flags.force === true });
@@ -1167,7 +1183,7 @@ async function wholeServerPush(
   const remote = await client.getServerConfiguration();
   const known = await readKnown(root);
   const plan = planPush(local, remote, {}, known, { wholeReplace: true });
-  const problems = [...await bindingProblems(root, live.serverId), ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local)];
+  const problems = [...await bindingProblems(root, live.serverId), ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
   if (flags.planOnly && flags.json) {
     reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server' });
     return;
@@ -1219,6 +1235,7 @@ async function wholeServerPush(
     fail('the replace now deletes resources from the server; review the new plan and pass --allow-deletes');
   }
   await assertBinding(client, root);
+  await live.pause?.pause();
   await client.putServerConfiguration(local, {
     deploy: flags.deploy === true,
     overwriteConfigMap: flags.overwriteConfigMap === true,
@@ -1239,6 +1256,211 @@ async function wholeServerPush(
   if (flags.overwriteConfigMap) await recordConfigMapBaseline(live.serverId, configMapBaseline(after));
   process.stdout.write(`pushed ${root} -> ${target}\n`);
   printCommitHint(root);
+}
+
+// --- channel state --------------------------------------------------------------
+
+const PAST: Record<StateAction, string> = { pause: 'paused', resume: 'resumed', stop: 'stopped', start: 'started' };
+
+const errorText = (err: unknown): string => scrub(err instanceof Error ? err.message : String(err));
+
+/** Resolve `names` on the server and plan `action` for them. */
+async function planOnServer(client: MirthClientExt, action: StateAction, names: string[]): Promise<StatePlan> {
+  let channels: ChannelRef[];
+  try {
+    channels = resolveChannels(names, await client.getChannelIdsAndNames());
+  } catch (err) {
+    if (err instanceof ChannelNameError) fail(err.message, err.reason);
+    throw err;
+  }
+  return planStateChange(action, channels, await client.getChannelStates());
+}
+
+const busyProblem = (plan: StatePlan): string[] =>
+  plan.busy.length ? [`channels in transition: ${plan.busy.join(', ')}; wait for them to settle and try again`] : [];
+
+function printStateRows(action: StateAction, rows: StateRow[]): void {
+  for (const r of rows) process.stdout.write(`  ${(r.change ? action : 'skip').padEnd(6)}  ${r.name} (${r.change ? `${r.state} -> ${r.target}` : r.note})\n`);
+}
+
+/** Never `--yes`, like the push undo: a person reviews it first. */
+function stateCommandLine(action: StateAction, root: string, ids: string[], conn: Connection): string {
+  return ['channelvault', 'channel', action, shellArgument(root), ...ids.map(shellArgument), ...connectionArgs(conn)].join(' ');
+}
+
+/**
+ * Fail unless every planned change still starts from the state the plan
+ * showed: a prompt may have been open while someone used the Administrator.
+ */
+async function assertStatesUnchanged(client: MirthClientExt, action: StateAction, planned: StateRow[], what: string): Promise<void> {
+  const fresh = planStateChange(action, planned, await client.getChannelStates()).rows;
+  const moved = fresh.flatMap((r, i) => (r.state === planned[i]!.state ? [] : [`${r.name} (${planned[i]!.state} -> ${r.state})`]));
+  if (moved.length) fail(`changed on the server while this was being confirmed: ${moved.join(', ')}; ${what}. Run it again to review the new state`, 'channel-state-changed');
+}
+
+interface StateFlags extends ConnectionFlags, JsonFlags {
+  planOnly?: boolean;
+  yes?: boolean;
+}
+
+async function changeChannelState(action: StateAction, dir: string, names: string[], flags: StateFlags): Promise<void> {
+  const root = path.resolve(dir);
+  assertTree(root);
+  if (flags.json && !flags.planOnly) fail('--json needs --plan-only');
+  if (!flags.yes && !flags.planOnly && !process.stdin.isTTY) fail(`no terminal to confirm on; review with \`channel ${action} --plan-only\`, and pass --yes`);
+  const conn = await selectConnection(root, flags, { write: !flags.planOnly });
+  const target = targetOf(conn);
+  await withClient(conn, async (client, serverId) => {
+    const plan = await planOnServer(client, action, names);
+    const binding = await bindingProblems(root, serverId);
+    const busy = busyProblem(plan);
+    if (flags.json) {
+      writeJson({ action, target, serverId, connection: connectionJson(conn, serverId), channels: plan.rows, wouldStop: [...binding, ...busy] });
+      return;
+    }
+    process.stdout.write(`${action[0]!.toUpperCase()}${action.slice(1)} on ${target}:\n`);
+    printStateRows(action, plan.rows);
+    if (flags.planOnly) {
+      for (const p of [...binding, ...busy]) process.stdout.write(`would stop: ${p}\n`);
+      process.stdout.write('plan only: nothing was changed\n');
+      return;
+    }
+    if (binding.length) fail(binding.join('\n'));
+    if (busy.length) fail(busy.join('\n'), 'channel-busy');
+    const changes = plan.rows.filter(r => r.change);
+    if (changes.length === 0) {
+      process.stdout.write(`nothing to ${action}\n`);
+      return;
+    }
+    if (!flags.yes && !(await confirm('Continue?'))) {
+      process.stdout.write('aborted.\n');
+      return;
+    }
+    await assertStatesUnchanged(client, action, changes, 'nothing was changed');
+    await assertBinding(client, root);
+    const { done, failed, unverified } = await applyState(client, action, changes);
+    process.stdout.write(`${PAST[action]} ${done.length} of ${changes.length} channel(s)${done.length ? `: ${done.map(r => r.name).join(', ')}` : ''}\n`);
+    for (const f of failed) process.stderr.write(`${action} failed: ${f.row.name}: ${f.error}\n`);
+    if (unverified) process.stderr.write(`warning: could not read the channel states back, so the ${action} is not confirmed; check the dashboard\n`);
+    const [first, ...rest] = undoSteps(action, done).map(s => stateCommandLine(s.action, root, s.ids, conn));
+    if (first) {
+      process.stdout.write(`undo with: ${first}\n`);
+      for (const step of rest) process.stdout.write(`then: ${step}\n`);
+      printUndoLimits(conn, {});
+    }
+    if (failed.length > 0 || unverified) process.exitCode = 1;
+  }, { quiet: flags.json });
+}
+
+/** Each channel's state once `ids` have settled, waiting out a short transition (STARTING, PAUSING, ...). */
+async function settledStates(client: MirthClientExt, ids: string[]): Promise<Map<string, string>> {
+  let states = await client.getChannelStates();
+  for (let i = 0; i < 20 && !ids.every(id => isSettled(states.get(id) ?? UNDEPLOYED)); i++) {
+    await delay(250);
+    states = await client.getChannelStates();
+  }
+  return states;
+}
+
+interface Applied {
+  done: StateRow[];
+  failed: Array<{ row: StateRow; error: string }>;
+  /** The states could not be read back: `done` holds every request Mirth accepted. */
+  unverified: boolean;
+}
+
+/**
+ * Ask Mirth to move each row to its target, then read the states back. Mirth
+ * answers 204 even when it did nothing (pausing a stopped channel, an unknown
+ * id; seen on 4.5.2), so only the state afterwards says whether it worked.
+ */
+async function applyState(client: MirthClientExt, action: StateAction, rows: StateRow[]): Promise<Applied> {
+  const sent: StateRow[] = [];
+  const failed: Applied['failed'] = [];
+  for (const row of rows) {
+    try {
+      await client.setChannelState(row.id, action);
+      sent.push(row);
+    } catch (err) {
+      failed.push({ row, error: errorText(err) });
+    }
+  }
+  if (sent.length === 0) return { done: [], failed, unverified: false };
+  let states: Map<string, string>;
+  try {
+    states = await settledStates(client, sent.map(r => r.id));
+  } catch {
+    return { done: sent, failed, unverified: true };
+  }
+  const done: StateRow[] = [];
+  for (const row of sent) {
+    const now = states.get(row.id) ?? UNDEPLOYED;
+    if (now === row.target) done.push(row);
+    else failed.push({ row, error: `Mirth accepted the request, but the channel is ${now}` });
+  }
+  return { done, failed, unverified: false };
+}
+
+interface PauseDuringPush {
+  rows: StateRow[];
+  /** What stops the push: channels in transition. */
+  problems: string[];
+  /** Right before the push writes; throws unless every planned channel is paused (resume() puts back the ones that were). */
+  pause(): Promise<void>;
+  /** Resumes what pause() paused; reports failures instead of throwing, so the push's own error stands. */
+  resume(): Promise<void>;
+}
+
+async function pauseDuringPush(client: MirthClientExt, root: string, conn: Connection, names: string[]): Promise<PauseDuringPush> {
+  const plan = await planOnServer(client, 'pause', names);
+  const changes = plan.rows.filter(r => r.change);
+  let paused: StateRow[] = [];
+  return {
+    rows: plan.rows,
+    problems: busyProblem(plan),
+    async pause() {
+      if (changes.length === 0) return;
+      await assertStatesUnchanged(client, 'pause', changes, 'nothing was paused or pushed');
+      const { done, failed, unverified } = await applyState(client, 'pause', changes);
+      // Unconfirmed ones too: resume() reads the state before touching any.
+      paused = [...done, ...failed.map(f => f.row)];
+      if (unverified) fail('paused the channels, but could not read their states back to confirm it; nothing was pushed');
+      if (failed.length) fail(`could not pause ${failed.map(f => `${f.row.name} (${f.error})`).join(', ')}; nothing was pushed`);
+      process.stdout.write(`paused ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
+    },
+    async resume() {
+      if (paused.length === 0) return;
+      const rows = paused.map(r => ({ ...r, state: 'PAUSED', target: 'STARTED' }));
+      // A redeploy restarts a channel; one running again needs nothing, and one that never paused must not be touched.
+      let toResume = rows;
+      const left: string[] = [];
+      const busy: StateRow[] = [];
+      try {
+        const states = await settledStates(client, rows.map(r => r.id));
+        toResume = [];
+        for (const r of rows) {
+          const state = states.get(r.id) ?? UNDEPLOYED;
+          if (state === 'PAUSED') toResume.push(r);
+          else if (isSettled(state)) left.push(`${r.name} (${state === UNDEPLOYED ? 'not deployed' : state})`);
+          else busy.push(r);
+        }
+      } catch {
+        // Unknown states: ask Mirth to resume them all, which is harmless for a running channel.
+      }
+      const { done, failed, unverified } = toResume.length ? await applyState(client, 'resume', toResume) : { done: [], failed: [], unverified: false };
+      if (done.length) process.stdout.write(`${unverified ? 'asked Mirth to resume' : 'resumed'} ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
+      if (left.length) process.stdout.write(`not paused now, left as they are: ${left.join(', ')}\n`);
+      for (const r of busy) process.stderr.write(`resume skipped: ${r.name} is still changing state\n`);
+      for (const f of failed) process.stderr.write(`resume failed: ${f.row.name}: ${f.error}\n`);
+      const stuck = [...busy, ...failed.map(f => f.row), ...unverified ? done : []];
+      if (stuck.length) {
+        process.stderr.write(`${stuck.length} channel(s) may still be paused${unverified ? ' (their states could not be read back)' : ''}: ${stuck.map(r => r.name).join(', ')}; ` +
+          `resume them with: ${stateCommandLine('resume', root, stuck.map(r => r.id), conn)}\n`);
+        if (conn.passwordSource === '--pass') process.stderr.write('supply this server\'s password through MIRTH_PASS; it is omitted from the command\n');
+        process.exitCode = 1;
+      }
+    },
+  };
 }
 
 // --- commands -------------------------------------------------------------
@@ -1383,6 +1605,7 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     .option('--whole-server', 'replace the entire server configuration instead (settings, config map, groups too)', false)
     .option('--overwrite-config-map', 'with --whole-server: also overwrite the configuration map', false)
     .option('--no-backup', 'skip the backup of the server taken before anything changes')
+    .option('--pause <channel>', 'pause this channel (name or id) while pushing and deploying, then resume it; repeatable', collect)
     .option('--plan-only', 'show what would be pushed and what would stop it; change nothing (no prompt)', false)
     .option('--json', 'with --plan-only: print the plan as one JSON document', false)
     .option('-y, --yes', 'skip the confirmation prompt', false),
@@ -1406,6 +1629,9 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
       fail('--whole-server replaces everything; it cannot be combined with --channel, --library, --global-scripts or --config-map-key');
     }
     if (flags.overwriteConfigMap && !flags.wholeServer) fail('--overwrite-config-map needs --whole-server');
+    if (flags.pause && flags.wholeServer && flags.deploy) {
+      fail('--pause cannot be combined with --whole-server --deploy: Mirth redeploys every channel, the paused ones too, which starts them again mid-push', 'flag-conflict');
+    }
     const root = path.resolve(dir);
     assertTree(root);
     if (flags.json && !flags.planOnly) fail('--json needs --plan-only');
@@ -1418,15 +1644,24 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     await assertCompatibleOrigin(root, config, 'live', flags.ignoreOrigin === true);
     const target = targetOf(conn);
     const quiet = flags.json === true;
-    if (flags.wholeServer) {
-      await withClient(conn, (client, serverId) => wholeServerPush(client, root, config, target, flags, { conn, serverId, envFile }), { envFile, quiet });
-      return;
-    }
     const keysOnly = flags.configMapKey !== undefined && !flags.channel && !flags.library && !flags.globalScripts;
     const scope: Scope = keysOnly
       ? { channels: [], libraries: [] }
       : { channels: flags.channel, libraries: flags.library, globalScripts: flags.globalScripts };
-    await withClient(conn, (client, serverId) => scopedPush(client, root, config, scope, target, flags, { conn, serverId, envFile }), { envFile, quiet });
+    await withClient(conn, async (client, serverId) => {
+      const pause = flags.pause ? await pauseDuringPush(client, root, conn, flags.pause) : undefined;
+      if (pause && !flags.json) {
+        process.stdout.write('Pause during the push, then resume:\n');
+        printStateRows('pause', pause.rows);
+      }
+      const live: Live = { conn, serverId, envFile, ...(pause ? { pause } : {}) };
+      try {
+        if (flags.wholeServer) await wholeServerPush(client, root, config, target, flags, live);
+        else await scopedPush(client, root, config, scope, target, flags, live);
+      } finally {
+        await pause?.resume();
+      }
+    }, { envFile, quiet });
   },
 );
 
@@ -1631,6 +1866,25 @@ addBackupDirFlags(addConnectionFlags(
     process.stdout.write(`restored ${chosen} to ${target}\n`);
   });
 });
+
+const channelCommand = program.command('channel').description("Change channels' runtime state on the server (pause, resume, stop, start)");
+const STATE_HELP: Record<StateAction, string> = {
+  pause: 'Pause channels: their source stops reading, so messages wait upstream, while queued messages keep flowing',
+  resume: 'Resume paused channels',
+  stop: 'Stop channels',
+  start: 'Start stopped channels',
+};
+for (const action of STATE_ACTIONS) {
+  addConnectionFlags(
+    channelCommand.command(action)
+      .description(STATE_HELP[action])
+      .argument('<dir>', "working-tree directory (selects the server and checks it is this tree's installation)")
+      .argument('<channels...>', 'channel names or ids on the server, matched exactly')
+      .option('--plan-only', "list each channel's current and target state; change nothing (no prompt)", false)
+      .option('--json', 'with --plan-only: print the plan as one JSON document', false)
+      .option('-y, --yes', 'skip the confirmation prompt', false),
+  ).action((dir: string, names: string[], flags: StateFlags) => changeChannelState(action, dir, names, flags));
+}
 
 addJsonFlag(addEnvFlag(addConnectionFlags(
   program
