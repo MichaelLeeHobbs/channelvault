@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { findEchoes, scanSecrets, type SecretKind } from '../src/secrets/detect.js';
+import { findEchoes, formatEchoes, scanSecrets, type SecretKind } from '../src/secrets/detect.js';
 import { backupEnvFile, ENV_BACKUPS_KEPT, formatValue, parseEnv, readEnvFile, updateEnvFile } from '../src/secrets/envfile.js';
 import { render, templatize } from '../src/secrets/index.js';
 import { XmlConfigAdapter } from '../src/xml/index.js';
@@ -420,5 +420,120 @@ describe('repeats of a known secret', () => {
     expect(findEchoes(cfg, { API_KEY: 'k-1234567890abcdef', SHORT: 'callApi' })).toEqual([
       { name: 'API_KEY', where: 'Lab Feed › deployScript' },
     ]);
+  });
+
+  const channels = (n: number, script: (i: number) => string): CanonicalConfig => ({
+    channels: { channel: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: `Feed ${i}`, deployScript: script(i) })) },
+  });
+
+  it.each(['CONFIG_MAP__BYPASS', 'CONFIG_MAP__TOKEN_URL', 'CONFIG_MAP__SFTP_HOST'])('does not treat %s as a credential name', (name) => {
+    expect(findEchoes(withScript("login('Hunter22!x');"), { [name]: 'Hunter22!x' })).toEqual([]);
+  });
+
+  it('counts a site once when two leaves share its labels', () => {
+    expect(formatEchoes([{ name: 'A_TOKEN', where: 'F › s' }, { name: 'A_TOKEN', where: 'F › s' }])).toEqual([
+      'warning: the value of A_TOKEN also appears in plain text at F › s',
+    ]);
+  });
+
+  it('ignores a configuration-map setting used in many places, such as an IP (#36)', () => {
+    const cfg = channels(110, () => "var remoteAddress = '10.20.30.40';");
+    expect(findEchoes(cfg, { CONFIG_MAP__XRANMIP: '10.20.30.40' })).toEqual([]);
+  });
+
+  it('ignores a configuration-map login name that appears in comments (#36)', () => {
+    const cfg = withScript("// user, e.g. hanford_sftp_svc\nvar user = $cfg('hanfordSftpUsername');");
+    expect(findEchoes(cfg, { CONFIG_MAP__HANFORDSFTPUSERNAME: 'hanford_sftp_svc' })).toEqual([]);
+  });
+
+  it.each([
+    'CONFIG_MAP__SFTP_PASSWORD',
+    'CONFIG_MAP__APIKEY',
+    'LAB_FEED__DEPLOYSCRIPT__PASSWORD_2',
+    'CONFIG_MAP__DB_PASSWORD2',
+    'CONFIG_MAP__SFTP_PASS',
+    'CONFIG_MAP__DBPASS',
+    'CONFIG_MAP__SFTP_PASSWORD_PROD',
+    'CONFIG_MAP__LDAP_CREDENTIAL',
+  ])(
+    'still reports a credential name: %s',
+    (name) => {
+      expect(findEchoes(withScript("login('Hunter22!x');"), { [name]: 'Hunter22!x' })).toEqual([{ name, where: 'Lab Feed › deployScript' }]);
+    },
+  );
+
+  it('collapses repeats to one line per name with a count and the first sites', () => {
+    const echoes = findEchoes(channels(5, () => "login('Hunter22!x');"), { SFTP_PASSWORD: 'Hunter22!x', API_TOKEN: 'only-in-feed-0' });
+    expect(formatEchoes(echoes)).toEqual([
+      'warning: the value of SFTP_PASSWORD also appears in plain text in 5 places: ' +
+        'Feed 0 › deployScript; Feed 1 › deployScript; Feed 2 › deployScript; and 2 more',
+    ]);
+    expect(formatEchoes([{ name: 'X_TOKEN', where: 'A › b' }])).toEqual(['warning: the value of X_TOKEN also appears in plain text at A › b']);
+  });
+});
+
+describe('false positives from a real pull (#36)', () => {
+  const none = (script: string) => expect(scanSecrets(withScript(script), { mode: 'find' }).findings).toEqual([]);
+
+  it('ignores a log separator assigned to a variable named token', () => {
+    none("var token = '\\n     =>';\nlogger.info(route + token + dest);");
+  });
+
+  it('ignores a password in a JSDoc @example', () => {
+    none([
+      '/**',
+      ' * Fetch a URL.',
+      ' * @example',
+      " * fetch('https://x.example.org', { user: 'svc', password: 'Hunter22!' });",
+      " * conn.setPassword('Hunter22!');",
+      ' */',
+      'function fetch(url, options) { return http(url, options); }',
+    ].join('\n'));
+  });
+
+  it.each(['// var password = "Hunter22!";', "var a = 1; // apiKey: 'k-12345678'", "/* dbPass = 'Hunter22!' */ var b = 2;"])(
+    'ignores a name-based match in a comment: %s',
+    (script) => none(script),
+  );
+
+  it.each(['changeit', 'CHANGEME', 'Password', 'secret', 'example', 'xxxx', 'XXXXXXXX', '****', '<password>', '<your token here>'])(
+    'ignores the sample value %s',
+    (sample) => {
+      none(`var password = '${sample}';`);
+      none(`conn.setPassword('${sample}');`);
+      none(`var opts = { password: "${sample}" };`);
+    },
+  );
+
+  it.each(["var token = '=>=>=>';", "var password = '----';", "var secret = '\\t\\t\\t\\t';", "var pwd = '  ab  ';"])(
+    'ignores a value that is mostly punctuation or whitespace: %s',
+    (script) => none(script),
+  );
+
+  it.each([
+    ['a regex holding /*', "var base = url.replace(/\\/*$/, '');\nvar password = 'Hunter22!prod';"],
+    ['a regex holding //', "if (/^https?:\\/\\//.test(u)) { var password = 'Hunter22!prod'; }"],
+    ['an E4X URL', "var u = <url>http://h</url>; var password = 'Hunter22!prod';"],
+  ])('still finds a credential in code after %s', (_label, script) => {
+    expect(scanSecrets(withScript(script), { mode: 'find' }).findings.map((f) => f.kind)).toEqual(['assignment']);
+  });
+
+  it.each(["var password = 'p@$$';", "var password = '#$%!@^&1';"])('still finds a password made mostly of symbols: %s', (script) => {
+    expect(scanSecrets(withScript(script), { mode: 'find' }).findings.map((f) => f.kind)).toEqual(['assignment']);
+  });
+
+  it('still finds a credential assigned in code next to a comment', () => {
+    const script = "// the password below is rotated monthly\nvar password = 'P@$$w0rd!'; // TODO: move";
+    expect(scanSecrets(withScript(script), { mode: 'find' }).findings.map((f) => f.kind)).toEqual(['assignment']);
+  });
+
+  it('still finds a real token pasted into a comment, by its format', () => {
+    const github = 'ghp_' + 'c3'.repeat(15);
+    const aws = 'AKIA' + 'Z'.repeat(16);
+    const script = `/**\n * @example\n * var token = '${github}';\n * var key = '${aws}';\n */\n// Authorization: Basic c3ZjOnMzY3JldFB3\nvar x = 1;`;
+    const { findings, config, envUpdates } = scanSecrets(withScript(script), { mode: 'extract' });
+    expect(findings.map((f) => f.kind).sort()).toEqual(['authorization-header', 'aws-access-key', 'github-token']);
+    expect(scriptOf(config)).not.toContain(github);
+    expect(scriptOf(render(config, envUpdates))).toBe(script);
   });
 });

@@ -2,6 +2,19 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-rc.8] — 2026-11-30
+
+Release candidate, published under the npm `next` tag.
+
+### Fixed
+
+- **Fewer false-positive secrets on `pull` and `explode`** ([#36](https://github.com/MichaelLeeHobbs/channelvault/issues/36)). The name-based rules (`password = '…'`, `setPassword('…')`) no longer match inside script comments, JSDoc `@example`s and commented-out code included (so `diff` no longer redacts a password in a commented-out line), and skip literals that don't look like a credential: sample values such as `changeit`, `changeme`, `password`, `xxxx` or `<password>`, values with no letter or digit, and values made mostly of whitespace and escapes, such as a `'\n     =>'` log separator. The format rules (private keys, AWS keys, JWTs, GitHub and Slack tokens, URL credentials, `Authorization` headers) still match in comments. A false positive extracted by an earlier version stays in the tree; the README says how to undo one.
+- **"also appears in plain text" warnings cover credentials only, one line each.** They are checked for credential variables (named like a password, pass, token, key or credential, optionally followed by a number or an environment such as `_PROD`, including configuration-map keys named that way), not every configuration-map value, so a host or IP used in a hundred channels no longer warns. Repeats collapse to one line per variable with a count and the first three places.
+
+### Added
+
+- `channelvault.allow.json` takes an `echo` list, `{ "echo": [{ "name": "CONFIG_MAP__…", "note": "why" }] }`, that silences the plain-text warning for those variables. An entry without a `name`, or an allow file that is not a JSON object, is refused with `[allow-invalid]`.
+
 ## [0.3.0-rc.7] — 2026-11-30
 
 Release candidate, published under the npm `next` tag.
@@ -165,6 +178,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[0.3.0-rc.8]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.8
 [0.3.0-rc.7]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.7
 [0.3.0-rc.6]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.6
 [0.3.0-rc.5]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.5
