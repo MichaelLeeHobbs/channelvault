@@ -26,6 +26,7 @@ import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { Agent, buildConnector } from 'undici';
 import { redactSecretsInText } from '../secrets/detect.js';
 import { isSecretKey } from '../secrets/index.js';
+import type { StateAction } from '../channelState.js';
 import type { ApiError, CanonicalConfig, ClientConfig, MirthClient } from '../types.js';
 import { liveConfiguration } from './validate.js';
 
@@ -155,6 +156,12 @@ export interface MirthClientExt extends MirthClient {
   deployChannel(id: string): Promise<void>;
   /** Ids of the channels currently deployed (GET /channels/statuses). */
   getDeployedChannelIds(): Promise<Set<string>>;
+  /** Each deployed channel's state (STARTED, PAUSED, STOPPED, STARTING, ...) by id; undeployed channels are absent. */
+  getChannelStates(): Promise<Map<string, string>>;
+  /** Every channel's name by id, deployed or not (GET /channels/idsAndNames). */
+  getChannelIdsAndNames(): Promise<Map<string, string>>;
+  /** POST /channels/{id}/_pause, _resume, _stop or _start; throws if Mirth reports an error. */
+  setChannelState(id: string, action: StateAction): Promise<void>;
 }
 
 /** Internal HTTP verbs we use. */
@@ -428,16 +435,31 @@ class MirthClientImpl implements MirthClientExt {
   }
 
   async getDeployedChannelIds(): Promise<Set<string>> {
+    return new Set((await this.getChannelStates()).keys());
+  }
+
+  async getChannelStates(): Promise<Map<string, string>> {
     const response = await this.request('GET', '/channels/statuses', { headers: { Accept: 'application/json' } });
-    const text = await response.text();
-    const ids = new Set<string>();
-    // Undeployed channels have no status entry; collect every channelId present.
-    for (const m of text.matchAll(/"channelId"\s*:\s*"([^"]+)"/g)) ids.add(m[1]!);
-    return ids;
+    return channelStatesOf(await this.readJson(response, 'channel statuses'));
+  }
+
+  async getChannelIdsAndNames(): Promise<Map<string, string>> {
+    const response = await this.request('GET', '/channels/idsAndNames', { headers: { Accept: 'application/json' } });
+    return idsAndNamesOf(await this.readJson(response, 'channel names'));
   }
 
   async deployChannel(id: string): Promise<void> {
     await this.request('POST', `/channels/${encodeURIComponent(id)}/_deploy`, { query: { returnErrors: true } });
+  }
+
+  async setChannelState(id: string, action: StateAction): Promise<void> {
+    await this.request('POST', `/channels/${encodeURIComponent(id)}/_${action}`, { query: { returnErrors: true } });
+  }
+
+  private async readJson(response: Response, what: string): Promise<unknown> {
+    const text = await response.text();
+    try { return text.trim() === '' ? null : JSON.parse(text) as unknown; }
+    catch { throw new Error(`invalid ${what} response: expected JSON`); }
   }
 
   /** Send a JSON body; Mirth answers some updates with `{"boolean": false}` instead of an error status. */
@@ -574,7 +596,46 @@ class MirthClientImpl implements MirthClientExt {
   }
 }
 
-const XML_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** Mirth's JSON sends a lone list element as an object, and an empty list as an empty string or null. */
+function elementsOf(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  return value === undefined || value === null || value === '' ? [] : [value];
+}
+
+/** The value under a wrapper key (`list`, `map`); a missing or non-object body is not the expected response. */
+function wrapped(json: unknown, key: string, what: string): Record<string, unknown> | null {
+  if (json === null || typeof json !== 'object' || !(key in json)) throw new Error(`invalid ${what} response: no "${key}"`);
+  const inner = (json as Record<string, unknown>)[key];
+  if (inner === null || inner === '') return null;
+  if (typeof inner !== 'object' || Array.isArray(inner)) throw new Error(`invalid ${what} response: "${key}" is not an object`);
+  return inner as Record<string, unknown>;
+}
+
+/** GET /channels/statuses: each top-level status's channel and state; connector statuses nest below and are ignored. */
+export function channelStatesOf(json: unknown): Map<string, string> {
+  const states = new Map<string, string>();
+  for (const status of elementsOf(wrapped(json, 'list', 'channel statuses')?.dashboardStatus)) {
+    const { channelId, state } = (status ?? {}) as { channelId?: unknown; state?: unknown };
+    if (typeof channelId !== 'string' || channelId === '') throw new Error('invalid channel statuses response: a status has no channelId');
+    states.set(channelId, typeof state === 'string' ? state : 'UNKNOWN');
+  }
+  return states;
+}
+
+/** GET /channels/idsAndNames: `{ map: { entry: [{ string: [id, name] }] } }`. */
+export function idsAndNamesOf(json: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const entry of elementsOf(wrapped(json, 'map', 'channel names')?.entry)) {
+    const pair = (entry as { string?: unknown } | null)?.string;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(v => typeof v === 'string')) {
+      throw new Error('invalid channel names response: an entry is not an id and a name');
+    }
+    names.set(pair[0] as string, pair[1] as string);
+  }
+  return names;
+}
+
+const XML_ENTITIES: Readonly<Record<string, string>> ={ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
 /**
  * An error body as the text a person reads: JSON as its decoded values, XML as

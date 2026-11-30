@@ -2,6 +2,13 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`channel pause|resume|stop|start <dir> <channel...>`** change channels' runtime state on the server ([#34](https://github.com/MichaelLeeHobbs/channelvault/issues/34)). Channels are named by exact name or id; a name matching no channel or several is refused (`[channel-unknown]`, `[channel-ambiguous]`). They follow push's safety model: the tree's installation binding, a typed `--profile`, and a prompt unless `--yes`. Channels already in the target state, not deployed, or needing another action are skipped and listed; one in transition is refused (`[channel-busy]`). The state is read back afterwards, since Mirth answers success even when it changed nothing, and an undo command reverses exactly what changed. `--plan-only` (with `--json`) lists each channel's current and target state.
+- **`push --pause <channel>`** (repeatable) pauses the named channels right before the push writes, and resumes them after the push and any redeploy, also when the push fails. A channel it can't resume is reported with the command that resumes it, and the push exits 1. With `--plan-only` it shows what it would pause (`pause` in `--json`).
+
 ## [0.3.0-rc.6] — 2026-11-27
 
 Release candidate, published under the npm `next` tag.

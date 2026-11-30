@@ -78,6 +78,27 @@ describe.skipIf(!enabled)('the mesh on a disposable Mirth 4.5.2', () => {
     await planIsEmpty();
   }, 180_000);
 
+  it('pauses the hub and resumes it with the printed undo, then pauses it around a push', async () => {
+    const hub = channelsOf(await client.getServerConfiguration()).find((c) => c['name'] === 'Order Hub')!['id'] as string;
+    expect((await client.getChannelStates()).get(hub)).toBe('STARTED');
+    const paused = await cli('channel', 'pause', tree, 'Order Hub', '--yes');
+    expect(paused.status, paused.stdout + paused.stderr).toBe(0);
+    expect(paused.stdout).toContain('paused 1 of 1 channel(s): Order Hub');
+    expect((await client.getChannelStates()).get(hub)).toBe('PAUSED');
+    const undo = /^undo with: channelvault (.+)$/m.exec(paused.stdout)![1]!.match(/'[^']*'|\S+/g)!.map((t) => (t.startsWith("'") ? t.slice(1, -1) : t));
+    const resumed = await cli(...undo, '--yes');
+    expect(resumed.status, resumed.stdout + resumed.stderr).toBe(0);
+    expect((await client.getChannelStates()).get(hub)).toBe('STARTED');
+
+    await appendFile(path.join(tree, 'codeTemplates', 'Lookup', 'lookupCode.js'), '\n// paused around');
+    const pushed = await push('--library', 'Lookup', '--pause', 'Order Hub');
+    expect(pushed.status, pushed.stdout + pushed.stderr).toBe(0);
+    expect(pushed.stdout).toContain('paused 1 channel(s): Order Hub');
+    expect(pushed.stdout).toContain('resumed 1 channel(s): Order Hub');
+    expect((await client.getChannelStates()).get(hub)).toBe('STARTED');
+    await planIsEmpty();
+  }, 180_000);
+
   it('pushes a change to the 10,000-line code template, then converges', async () => {
     await appendFile(path.join(tree, 'codeTemplates', 'Lookup', 'lookupCode.js'), '\n// reviewed');
     const pushed = await push('--library', 'Lookup');
