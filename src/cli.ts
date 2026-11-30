@@ -984,6 +984,11 @@ async function scopedPush(
   const deployed = flags.deploy && plan.deployIds.length > 0 ? await client.getDeployedChannelIds() : new Set<string>();
   const toDeploy = plan.deployIds.filter((id) => deployed.has(id));
   const notDeployed = flags.deploy ? plan.deployIds.filter((id) => !deployed.has(id)) : [];
+  // A redeploy starts the channel again at once, so pausing it would protect nothing.
+  const pausedAndRedeployed = (live.pause?.rows ?? []).filter((r) => r.change && toDeploy.includes(r.id)).map((r) => r.name);
+  if (pausedAndRedeployed.length) {
+    problems.push(`--pause names channels this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
+  }
 
   if (flags.planOnly && flags.json) {
     const redeploy = flags.deploy ? { redeploy: toDeploy.map(nameOf), notRedeployed: notDeployed.map(nameOf) } : {};
@@ -1289,7 +1294,7 @@ function stateCommandLine(action: StateAction, root: string, ids: string[], conn
  */
 async function assertStatesUnchanged(client: MirthClientExt, action: StateAction, planned: StateRow[], what: string): Promise<void> {
   const fresh = planStateChange(action, planned, await client.getChannelStates()).rows;
-  const moved = fresh.filter((r, i) => r.state !== planned[i]!.state).map((r, i) => `${r.name} (${planned[i]!.state} -> ${r.state})`);
+  const moved = fresh.flatMap((r, i) => (r.state === planned[i]!.state ? [] : [`${r.name} (${planned[i]!.state} -> ${r.state})`]));
   if (moved.length) fail(`changed on the server while this was being confirmed: ${moved.join(', ')}; ${what}. Run it again to review the new state`, 'channel-state-changed');
 }
 
@@ -1343,7 +1348,7 @@ async function changeChannelState(action: StateAction, dir: string, names: strin
       for (const step of rest) process.stdout.write(`then: ${step}\n`);
       printUndoLimits(conn, {});
     }
-    if (failed.length > 0) process.exitCode = 1;
+    if (failed.length > 0 || unverified) process.exitCode = 1;
   }, { quiet: flags.json });
 }
 
@@ -1429,21 +1434,29 @@ async function pauseDuringPush(client: MirthClientExt, root: string, conn: Conne
       // A redeploy restarts a channel; one running again needs nothing, and one that never paused must not be touched.
       let toResume = rows;
       const left: string[] = [];
+      const busy: StateRow[] = [];
       try {
-        const states = await client.getChannelStates();
-        toResume = rows.filter(r => states.get(r.id) === 'PAUSED');
-        for (const r of rows) if (states.get(r.id) !== 'PAUSED') left.push(`${r.name} (${states.get(r.id) ?? 'not deployed'})`);
+        const states = await settledStates(client, rows.map(r => r.id));
+        toResume = [];
+        for (const r of rows) {
+          const state = states.get(r.id) ?? UNDEPLOYED;
+          if (state === 'PAUSED') toResume.push(r);
+          else if (isSettled(state)) left.push(`${r.name} (${state === UNDEPLOYED ? 'not deployed' : state})`);
+          else busy.push(r);
+        }
       } catch {
         // Unknown states: ask Mirth to resume them all, which is harmless for a running channel.
       }
       const { done, failed, unverified } = toResume.length ? await applyState(client, 'resume', toResume) : { done: [], failed: [], unverified: false };
-      if (done.length) process.stdout.write(`resumed ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
+      if (done.length) process.stdout.write(`${unverified ? 'asked Mirth to resume' : 'resumed'} ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
       if (left.length) process.stdout.write(`not paused now, left as they are: ${left.join(', ')}\n`);
+      for (const r of busy) process.stderr.write(`resume skipped: ${r.name} is still changing state\n`);
       for (const f of failed) process.stderr.write(`resume failed: ${f.row.name}: ${f.error}\n`);
-      const stuck = unverified ? done : failed.map(f => f.row);
+      const stuck = [...busy, ...failed.map(f => f.row), ...unverified ? done : []];
       if (stuck.length) {
-        process.stderr.write(`${unverified ? 'could not confirm these channels resumed' : `${stuck.length} channel(s) may still be paused`}: ${stuck.map(r => r.name).join(', ')}; ` +
+        process.stderr.write(`${stuck.length} channel(s) may still be paused${unverified ? ' (their states could not be read back)' : ''}: ${stuck.map(r => r.name).join(', ')}; ` +
           `resume them with: ${stateCommandLine('resume', root, stuck.map(r => r.id), conn)}\n`);
+        if (conn.passwordSource === '--pass') process.stderr.write('supply this server\'s password through MIRTH_PASS; it is omitted from the command\n');
         process.exitCode = 1;
       }
     },
@@ -1616,6 +1629,9 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
       fail('--whole-server replaces everything; it cannot be combined with --channel, --library, --global-scripts or --config-map-key');
     }
     if (flags.overwriteConfigMap && !flags.wholeServer) fail('--overwrite-config-map needs --whole-server');
+    if (flags.pause && flags.wholeServer && flags.deploy) {
+      fail('--pause cannot be combined with --whole-server --deploy: Mirth redeploys every channel, the paused ones too, which starts them again mid-push', 'flag-conflict');
+    }
     const root = path.resolve(dir);
     assertTree(root);
     if (flags.json && !flags.planOnly) fail('--json needs --plan-only');

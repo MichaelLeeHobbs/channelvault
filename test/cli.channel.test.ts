@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CanonicalConfig } from '../src/types.js';
 import { startFakeMirth, type FakeMirth } from './helpers/fakeMirth.js';
-import { runCli } from './helpers/cli.js';
+import { runCli, startCli } from './helpers/cli.js';
 
 function fixture(): CanonicalConfig {
   return {
@@ -86,6 +86,26 @@ describe('channel pause|resume|stop|start', () => {
     expect(r.stderr).toContain('pause failed: Router: Mirth accepted the request, but the channel is STARTED');
     expect(r.stdout).toContain('paused 0 of 1 channel(s)');
     expect(undoLines(r.stdout)).toEqual([]);
+  });
+
+  it('changes nothing when a channel moves while the prompt is open, naming its own states', async () => {
+    const running = startCli(['channel', 'stop', tree, 'Router', 'Lab Feed', '--no-https'], env, true);
+    await running.waitFor('Continue?');
+    mirth.states.set('c2', 'STOPPED');
+    running.child.stdin.end('y\n');
+    const r = await running.finished;
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('error: [channel-state-changed] changed on the server while this was being confirmed: Lab Feed (PAUSED -> STOPPED); nothing was changed');
+    expect(stateWrites()).toEqual([]);
+  });
+
+  it('exits 1 when it cannot read the states back, and still prints the undo', async () => {
+    let reads = 0;
+    mirth.onRequest = req => (req.path === '/api/channels/statuses' && ++reads > 2 ? { status: 503, body: 'down' } : undefined);
+    const r = await run('channel', 'pause', tree, 'Router', '--yes');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('could not read the channel states back, so the pause is not confirmed');
+    expect(undoLines(r.stdout)[0]!.slice(0, 4)).toEqual(['channel', 'resume', tree, 'c1']);
   });
 
   it('refuses a name that matches no channel or several, before writing', async () => {
@@ -176,13 +196,37 @@ describe('push --pause', () => {
     expect(mirth.states.get('c1')).toBe('PAUSED');
   });
 
-  it('leaves alone a paused channel that a redeploy already restarted', async () => {
+  it('refuses to pause a channel the push redeploys, since the redeploy restarts it at once', async () => {
     await writeFile(path.join(tree, 'channels', 'Router', 'scripts', 'deploy.js'), '// edited\nreturn;');
     const r = await run('push', tree, '--backup-dir', path.join(dir, 'backups'), '--pause', 'Router', '--deploy', '--yes');
-    expect(r.status, r.stdout + r.stderr).toBe(0);
-    expect(r.stdout).toContain('not paused now, left as they are: Router (STARTED)');
-    expect(order()).not.toContain('POST /api/channels/c1/_resume');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('--pause names channels this push redeploys, which restarts them mid-push: Router');
+    expect(mirth.writes).toEqual([]);
+    const whole = await run('push', tree, '--whole-server', '--deploy', '--pause', 'Lab Feed', '--yes');
+    expect(whole.stderr).toContain('error: [flag-conflict] --pause cannot be combined with --whole-server --deploy');
+    expect(mirth.writes).toEqual([]);
   });
+
+  it('pushes nothing when a channel does not pause, and resumes the ones that did', async () => {
+    await edit();
+    mirth.states.set('c2', 'STARTED');
+    mirth.onRequest = req => (req.path === '/api/channels/c2/_pause' ? { status: 204, raw: '' } : undefined);
+    const r = await run(...pushArgs('--yes'));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('could not pause Lab Feed (Mirth accepted the request, but the channel is STARTED); nothing was pushed');
+    expect(order()).toEqual(['POST /api/channels/c1/_pause', 'POST /api/channels/c2/_pause', 'POST /api/channels/c1/_resume']);
+    expect(r.stdout).toContain('not paused now, left as they are: Lab Feed (STARTED)');
+    expect(mirth.states.get('c1')).toBe('STARTED');
+  });
+
+  it('reports a paused channel still changing state at the end, with the command that resumes it', async () => {
+    await edit();
+    mirth.onRequest = req => { if (req.method === 'PUT' && req.path === '/api/channels/c3') mirth.states.set('c1', 'PAUSING'); };
+    const r = await run(...pushArgs('--yes'));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('resume skipped: Router is still changing state');
+    expect(r.stderr).toMatch(/1 channel\(s\) may still be paused: Router; resume them with: channelvault channel resume .* 'c1' /);
+  }, 20_000);
 
   it('pauses nothing when there is nothing to push or the push is refused', async () => {
     expect((await run(...pushArgs('--yes'))).stdout).toContain('nothing to push');
