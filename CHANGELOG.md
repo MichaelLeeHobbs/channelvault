@@ -2,6 +2,14 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-rc.9] — 2026-11-30
+
+Release candidate, published under the npm `next` tag.
+
+### Added
+
+- **`--help` shows examples for every command** ([#43](https://github.com/MichaelLeeHobbs/channelvault/issues/43)). After the options, each command and subcommand lists two to four real invocations (the common case, a scoped one, and `--plan-only`/`--json` where the command has them), the exit codes where they mean more than success or failure (`diff`: 0 same, 1 differ, 2 error; `channel` actions and `push`: 1 when a channel didn't move or couldn't be resumed; `profile check`: 1 when a profile fails), and a link to the README section. No example shows `--pass` or `--yes`, and a test parses every example against the real commands, so an example can't name a removed flag.
+
 ## [0.3.0-rc.8] — 2026-11-30
 
 Release candidate, published under the npm `next` tag.
@@ -178,6 +186,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[0.3.0-rc.9]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.9
 [0.3.0-rc.8]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.8
 [0.3.0-rc.7]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.7
 [0.3.0-rc.6]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.6
