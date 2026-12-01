@@ -1,0 +1,77 @@
+{
+  "list": {
+    "event": [
+      {
+        "dateTime": 1796140507399,
+        "nanoTime": 1244837757863,
+        "id": 11,
+        "eventTime": {
+          "time": 1796140495951,
+          "timezone": "Etc/UTC"
+        },
+        "level": "INFORMATION",
+        "name": "Create channel",
+        "attributes": {
+          "@class": "linked-hash-map",
+          "entry": {
+            "string": [
+              "channel",
+              "InvalidChannel[id=00000000-0000-4000-8000-000000000002,name=ADT Inbound Router]\n"
+            ]
+          }
+        },
+        "outcome": "SUCCESS",
+        "userId": 1,
+        "ipAddress": "192.0.2.10",
+        "serverId": "00000000-0000-4000-8000-000000000500"
+      },
+      {
+        "dateTime": 1796140507400,
+        "nanoTime": 1244838771088,
+        "id": 10,
+        "eventTime": {
+          "time": 1796140486021,
+          "timezone": "Etc/UTC"
+        },
+        "level": "INFORMATION",
+        "name": "Login",
+        "attributes": {
+          "entry": {
+            "string": [
+              "username",
+              "admin"
+            ]
+          }
+        },
+        "outcome": "SUCCESS",
+        "userId": 1,
+        "ipAddress": "192.0.2.10",
+        "serverId": "00000000-0000-4000-8000-000000000500"
+      },
+      {
+        "dateTime": 1796140507409,
+        "nanoTime": 1244847662961,
+        "id": 4,
+        "eventTime": {
+          "time": 1796140439663,
+          "timezone": "Etc/UTC"
+        },
+        "level": "INFORMATION",
+        "name": "Create channel",
+        "attributes": {
+          "@class": "linked-hash-map",
+          "entry": {
+            "string": [
+              "channel",
+              "Channel[id=00000000-0000-4000-8000-000000000002,name=<null>]\n"
+            ]
+          }
+        },
+        "outcome": "SUCCESS",
+        "userId": 1,
+        "ipAddress": "192.0.2.10",
+        "serverId": "00000000-0000-4000-8000-000000000500"
+      }
+    ]
+  }
+}

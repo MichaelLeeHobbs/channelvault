@@ -1,0 +1,37 @@
+{
+  "list": {
+    "com.mirth.connect.plugins.serverlog.ServerLogItem": [
+      {
+        "serverId": "00000000-0000-4000-8000-000000000500",
+        "id": 5,
+        "level": "ERROR",
+        "date": "2026-12-01 15:54:03.777 UTC",
+        "threadName": "MessageServlet Thread (Process messages) < qtp1768330487-73",
+        "category": "com.mirth.connect.server.controllers.DonkeyEngineController",
+        "lineNumber": 1098,
+        "message": "Could not find channel to route to: 00000000-0000-4000-8000-000000000002",
+        "throwableInformation": "com.mirth.connect.donkey.server.channel.ChannelException: \tat com.mirth.connect.server.controllers.DonkeyEngineController.dispatchRawMessage(DonkeyEngineController.java:1097)\tat com.mirth.connect.server.api.servlets.MessageServlet.processMessage(MessageServlet.java:109)\tat com.mirth.connect.server.api.servlets.MessageServlet.processMessage(MessageServlet.java:102)"
+      },
+      {
+        "serverId": "00000000-0000-4000-8000-000000000500",
+        "id": 4,
+        "level": "INFO",
+        "date": "2026-12-01 15:51:43.435 UTC",
+        "threadName": "Main Server Thread",
+        "category": "com.mirth.connect.server.Mirth",
+        "lineNumber": 546,
+        "message": "Web server running at http://mirth.example.org:8080/ and https://mirth.example.org:8443/"
+      },
+      {
+        "serverId": "00000000-0000-4000-8000-000000000500",
+        "id": 3,
+        "level": "INFO",
+        "date": "2026-12-01 15:51:43.435 UTC",
+        "threadName": "Main Server Thread",
+        "category": "com.mirth.connect.server.Mirth",
+        "lineNumber": 537,
+        "message": "Running OpenJDK 64-Bit Server VM 11.0.12 on Linux (6.18.33.2-microsoft-standard-WSL2, amd64), derby, with charset UTF-8."
+      }
+    ]
+  }
+}

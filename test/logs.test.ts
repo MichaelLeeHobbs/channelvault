@@ -1,0 +1,138 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import { connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf } from '../src/client/logs.js';
+import { mirthDate } from '../src/client/index.js';
+import { atLeast, eventLevels, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
+import { redactServerText, scrub, serverTextSecrets } from '../src/secrets/scrub.js';
+
+const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/logs/${name}`, import.meta.url), 'utf8'));
+
+describe('server log responses', () => {
+  it.each(['serverlog.4.5.2.json', 'serverlog.3.12.0.json'])('%s parses oldest first, though Mirth sends newest first', (file) => {
+    const items = serverLogItemsOf(fixture(file));
+    expect(items.map(i => i.id)).toEqual([...items.map(i => i.id)].sort((a, b) => a - b));
+    expect(items[0]).toMatchObject({ level: expect.any(String), date: expect.stringMatching(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} UTC$/), category: expect.any(String) });
+  });
+
+  it('an empty buffer is {"list": null}', () => {
+    expect(serverLogItemsOf({ list: null })).toEqual([]);
+  });
+
+  it('a body without the wrapper is refused rather than read as empty', () => {
+    expect(() => serverLogItemsOf({ error: 'x' })).toThrow(/invalid server log response/);
+  });
+});
+
+describe('connection log responses', () => {
+  it('reads the 4.5.2 list, a lone item sent as an object, and an empty "linked-list"', () => {
+    const items = connectionLogItemsOf(fixture('connectionlogs.4.5.2.json'));
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ channelName: expect.any(String), connector: expect.stringMatching(/^(Source|Destination):/), event: expect.any(String) });
+    expect(connectionLogItemsOf(fixture('connectionlogs.single.4.5.2.json'))).toHaveLength(1);
+    expect(connectionLogItemsOf({ 'linked-list': null })).toEqual([]);
+  });
+});
+
+describe('event responses', () => {
+  it.each(['events.4.5.2.json', 'events.3.12.0.json'])('%s: ISO dates, attributes without Mirth\'s trailing newline', (file) => {
+    const events = eventsOf(fixture(file));
+    expect(events.length).toBeGreaterThan(0);
+    for (const e of events) {
+      expect(e.date).toMatch(/^\d{4}-\d\d-\d\dT.*Z$/);
+      for (const v of Object.values(e.attributes)) expect(v ?? '').not.toMatch(/\n$/);
+    }
+    expect(events.find(e => e.name === 'Login')?.attributes).toEqual({ username: 'admin' });
+  });
+});
+
+describe('errored messages', () => {
+  it('keeps each errored connector\'s error text and drops the message content, which is PHI', () => {
+    const json = fixture('messages.error.4.5.2.json') as { list: { message: Array<{ connectorMessages: { entry: { connectorMessage: Record<string, unknown> } } }> } };
+    const cm = json.list.message[0]!.connectorMessages.entry.connectorMessage;
+    cm.raw = { content: 'PID|1||PHI-MARKER-123^^^MRN||DOE^JANE' };
+    cm.sourceMapContent = { content: { entry: { string: ['mrn', 'PHI-MARKER-123'] } } };
+    const messages = erroredMessagesOf(json);
+    expect(JSON.stringify(messages)).not.toContain('PHI-MARKER');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.receivedDate).toMatch(/Z$/);
+    expect(messages[0]!.connectors).toEqual([expect.objectContaining({
+      metaDataId: 0, name: 'Source', status: 'ERROR',
+      processing: expect.stringContaining('Preprocessor Script error'), postProcessor: expect.stringContaining('Postprocessor Script error'), response: null,
+    })]);
+  });
+
+  it('reads the older plain-string error fields', () => {
+    const json = { list: { message: { messageId: 7, connectorMessages: { entry: { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'To DB', status: 'ERROR', processingError: 'boom' } } } } } };
+    expect(erroredMessagesOf(json)[0]!.connectors[0]!.processing).toBe('boom');
+  });
+
+  it('counts are {"long": n}', () => {
+    expect(countOf({ long: 4488 }, 'count')).toBe(4488);
+    expect(() => countOf({}, 'count')).toThrow(/no count/);
+  });
+});
+
+describe('options', () => {
+  it(`--limit is 1 to ${MAX_LIMIT}, so an agent can't pull a whole buffer into its context`, () => {
+    expect(parseLimit(undefined)).toBe(100);
+    expect(parseLimit('1000')).toBe(1000);
+    for (const bad of ['0', '1001', '-5', '2.5', 'ten']) expect(() => parseLimit(bad)).toThrow(expect.objectContaining({ reason: 'bad-limit' }));
+  });
+
+  it('--interval has a 2 s floor', () => {
+    expect(parseInterval(undefined)).toBe(5);
+    expect(parseInterval('2')).toBe(2);
+    expect(() => parseInterval('1.5')).toThrow(expect.objectContaining({ reason: 'bad-interval' }));
+  });
+
+  it('--since takes a duration or an ISO date, never a future one', () => {
+    const now = new Date('2026-12-01T12:00:00Z');
+    expect(parseSince('90m', now).toISOString()).toBe('2026-12-01T10:30:00.000Z');
+    expect(parseSince('2d', now).toISOString()).toBe('2026-11-29T12:00:00.000Z');
+    expect(parseSince('2026-12-01T08:00:00Z', now).toISOString()).toBe('2026-12-01T08:00:00.000Z');
+    expect(parseSince('2026-11-30', now).getTime()).toBe(new Date(2026, 10, 30).getTime());
+    for (const bad of ['yesterday', '1w', '2026-13-45', '2027-01-01']) expect(() => parseSince(bad, now)).toThrow(expect.objectContaining({ reason: 'bad-since' }));
+  });
+
+  it('dates go to Mirth as yyyy-MM-ddTHH:mm:ss.SSS+0000, the only form 3.12 and 4.5.2 accept', () => {
+    expect(mirthDate(new Date('2026-12-01T10:30:00Z'))).toBe('2026-12-01T10:30:00.000+0000');
+  });
+
+  it('--level is a minimum, and an unknown server level is shown rather than hidden', () => {
+    expect(['ERROR', 'WARN', 'INFO', 'DEBUG'].filter(l => atLeast(l, 'WARN'))).toEqual(['ERROR', 'WARN']);
+    expect(atLeast('SEVERE', 'ERROR')).toBe(true);
+    expect(eventLevels('WARN')).toEqual(['WARNING', 'ERROR']);
+    expect(eventLevels('INFO')).toBeUndefined();
+  });
+});
+
+describe('redacting server text', () => {
+  it('scrubs the password whatever its length, and env values of 3 or more characters', () => {
+    const secrets = serverTextSecrets('pw', { A: 'x1', B: 'true', C: 'db-secret', D: 'abc' });
+    expect([...secrets].sort()).toEqual(['abc', 'db-secret', 'pw']);
+  });
+
+  it('scrubs a known value however the text quotes it', () => {
+    const secret = 'p&w"d<1>';
+    const text = `raw ${secret} json ${JSON.stringify(secret)} xml p&amp;w&quot;d&lt;1&gt; url ${encodeURIComponent(secret)}`;
+    expect(scrub(text, [secret])).not.toMatch(/p&w|p&amp;w|p%26w|p\\?"?&?w/);
+  });
+
+  it('applies the credential format rules to text no value matches', () => {
+    expect(redactServerText('connect failed jdbc:postgresql://svc:Hunter2pw@db/x', [])).not.toContain('Hunter2pw');
+  });
+
+  it("redacts configuration-map values in Mirth's restore event, which lists the whole map", () => {
+    const text = 'configurationMap={api.token=com.mirth.connect.util.ConfigurationProperty[value=tok-123, comment=], db.url=com.mirth.connect.util.ConfigurationProperty[value=x, comment=the db]}';
+    const out = redactServerText(text, []);
+    expect(out).not.toContain('tok-123');
+    expect(out).toContain('api.token=com.mirth.connect.util.ConfigurationProperty[value=<redacted>, comment=]');
+    expect(out).toContain('[value=<redacted>, comment=the db]');
+  });
+
+  it('redacts every string in an item, attribute names and nested connectors included', () => {
+    const item = { id: 1, attributes: { 'key s3cret-v': 's3cret-v here' }, connectors: [{ processing: 'with s3cret-v' }] };
+    expect(JSON.stringify(redactDeep(item, new Set(['s3cret-v'])))).not.toContain('s3cret-v');
+  });
+});

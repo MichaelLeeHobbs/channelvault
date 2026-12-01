@@ -2,6 +2,13 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`logs server|connections|events|errors [dir]`** read the server log, the dashboard connection log, the audit event log, and channels' errored messages, so a push or deploy can be checked without the Administrator ([#45](https://github.com/MichaelLeeHobbs/channelvault/issues/45)). They only read: no typed profile is needed, but the installation check and certificate pinning apply, and `[dir]` only selects the tree's profile. Filters: `--level` (a minimum) and `--grep` for the server log, `--channel` (exact name or id, repeatable) for connections and errors, `--since` (`30m`, `1h`, `2d` or an ISO date-time), `--name` and `--outcome` for events. `logs errors` counts errored messages per channel (default the last 24 hours) and shows each errored connector's error text, never message content. `server` and `connections` take `--follow` (poll every `--interval` seconds, at least 2, until Ctrl+C). Every kind takes `--json` (one document; with `--follow`, one object per line) and `--limit` (default 100, at most 1000, `[bad-limit]`). A missing or disabled log extension is `[log-unavailable]`. Verified against Mirth 3.12.0 and 4.5.2.
+- **Log output is redacted**: the connection password whatever its length, the env file's values, credentials in known formats, and configuration-map values in Mirth's event text (its configuration-restore event lists the whole map in plain text). PHI in log or exception text can't be fully redacted; the README says to review output before sharing it.
+
 ## [0.3.0-rc.9] — 2026-11-30
 
 Release candidate, published under the npm `next` tag.

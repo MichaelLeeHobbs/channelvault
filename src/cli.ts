@@ -21,11 +21,16 @@ import { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
-import { Command, CommanderError } from 'commander';
+import { Command, CommanderError, Option } from 'commander';
 
 import { createExplodeEngine } from './explode/index.js';
 import { XmlConfigAdapter } from './xml/index.js';
 import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type MirthClientExt } from './client/index.js';
+import type { ServerLogItem } from './client/logs.js';
+import {
+  atLeast, DEFAULT_ERRORS_SINCE, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
+  matchesGrep, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
+} from './logs.js';
 import { connectionJson, describeConnection, profileOwning, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
 import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
@@ -74,6 +79,7 @@ import {
 import { configMapKeyOf, placeholderNames, placeholderUse, redactKnownSecrets, render, templatize } from './secrets/index.js';
 import { backupEnvFile, ensureEnvIgnored, readEnvFile, updateEnvFile } from './secrets/envfile.js';
 import { findEchoes, formatEchoes, formatFindings, scanSecrets, type AllowEntry } from './secrets/detect.js';
+import { scrub, serverTextSecrets } from './secrets/scrub.js';
 import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, defaultBackupDir, LEGACY_BACKUP_DIR, MANIFEST, numericVersion, originOf, originsIn, saveBackup, writePrivate } from './backup/index.js';
 import { addExamples } from './helpExamples.js';
 import { readJson } from './json.js';
@@ -510,7 +516,7 @@ async function renderedTree(root: string, envFile: string): Promise<CanonicalCon
 /**
  * The values behind the tree's placeholders, and the connection password. A
  * server's error can echo what was sent, so everything printed about a failure
- * goes through `scrub`; the connection password is scrubbed from every line.
+ * goes through `scrubKnown`; the connection password is scrubbed from every line.
  */
 const knownSecrets = new Set<string>();
 const everywhereSecrets = new Set<string>();
@@ -561,20 +567,7 @@ for (const stream of [process.stdout, process.stderr]) {
   }) as typeof stream.write;
 }
 
-/**
- * `text` with every known secret value replaced, longest first. Error bodies
- * reach here decoded (see `readableBody`); the encoded forms cover text that
- * quotes a secret some other way.
- */
-function scrub(text: string, secrets: ReadonlySet<string> = knownSecrets): string {
-  const forms = [...secrets].flatMap((s) => [
-    s,
-    JSON.stringify(s).slice(1, -1),
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'),
-    encodeURIComponent(s),
-  ]);
-  return [...new Set(forms)].sort((a, b) => b.length - a.length).reduce((t, s) => t.split(s).join('<redacted>'), text);
-}
+const scrubKnown = (text: string): string => scrub(text, knownSecrets);
 
 const ALLOW_FILE = 'channelvault.allow.json';
 
@@ -709,6 +702,12 @@ async function preflightTree(root: string, envFile: string): Promise<SyncMeta | 
     );
   }
   return null;
+}
+
+function assertTreeInstallation(treeServerId: string | undefined, serverId: string, conn: Connection): void {
+  if (treeServerId && treeServerId !== serverId) {
+    fail(`this tree belongs to installation ${treeServerId}, but ${urlOf(conn)} is installation ${serverId}; choose the server this tree was pulled from`, 'installation-mismatch');
+  }
 }
 
 function assertTree(root: string): void {
@@ -1102,7 +1101,7 @@ async function scopedPush(
     : '';
   const againNote = changedAgain.length > 0 ? `\nchanged again after saving (pull and review before retrying): ${changedAgain.join(', ')}` : '';
   if (result.failed) {
-    if (baselineError) process.stderr.write(`warning: could not refresh the local sync baseline: ${scrub(baselineError)}\n`);
+    if (baselineError) process.stderr.write(`warning: could not refresh the local sync baseline: ${scrubKnown(baselineError)}\n`);
     const { change, error } = result.failed;
     fail(`applied ${result.applied.length + mapChanged.length} of ${shown.changes.length}; ${change.op} ${change.label} failed: ${error}${againNote}${notRedeployed}`);
   }
@@ -1116,7 +1115,7 @@ async function scopedPush(
     const { deployed, skipped, failures } = await deployChannels(client, toDeploy, nameOf);
     process.stdout.write(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
     if (skipped.length) process.stdout.write(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);
-    for (const f of failures) process.stderr.write(`deploy failed: ${f.name}: ${scrub(f.error)}\n`);
+    for (const f of failures) process.stderr.write(`deploy failed: ${f.name}: ${scrubKnown(f.error)}\n`);
     if (failures.length > 0) process.exitCode = 1;
   }
   if (baselineError) {
@@ -1274,18 +1273,20 @@ async function wholeServerPush(
 
 const PAST: Record<StateAction, string> = { pause: 'paused', resume: 'resumed', stop: 'stopped', start: 'started' };
 
-const errorText = (err: unknown): string => scrub(err instanceof Error ? err.message : String(err));
+const errorText = (err: unknown): string => scrubKnown(err instanceof Error ? err.message : String(err));
 
-/** Resolve `names` on the server and plan `action` for them. */
-async function planOnServer(client: MirthClientExt, action: StateAction, names: string[]): Promise<StatePlan> {
-  let channels: ChannelRef[];
+async function channelsOnServer(client: MirthClientExt, names: string[], idsAndNames?: Map<string, string>): Promise<ChannelRef[]> {
   try {
-    channels = resolveChannels(names, await client.getChannelIdsAndNames());
+    return resolveChannels(names, idsAndNames ?? await client.getChannelIdsAndNames());
   } catch (err) {
     if (err instanceof ChannelNameError) fail(err.message, err.reason);
     throw err;
   }
-  return planStateChange(action, channels, await client.getChannelStates());
+}
+
+/** Resolve `names` on the server and plan `action` for them. */
+async function planOnServer(client: MirthClientExt, action: StateAction, names: string[]): Promise<StatePlan> {
+  return planStateChange(action, await channelsOnServer(client, names), await client.getChannelStates());
 }
 
 const busyProblem = (plan: StatePlan): string[] =>
@@ -1898,6 +1899,241 @@ for (const action of STATE_ACTIONS) {
   ).action((dir: string, names: string[], flags: StateFlags) => changeChannelState(action, dir, names, flags));
 }
 
+// --- logs -----------------------------------------------------------------------
+
+interface LogFlags extends ConnectionFlags, JsonFlags {
+  dotenv?: string;
+  limit?: string;
+  follow?: boolean;
+  interval?: string;
+  level?: Level;
+  grep?: string;
+  channel?: string[];
+  since?: string;
+  name?: string;
+  outcome?: 'SUCCESS' | 'FAILURE';
+}
+
+interface LogSession {
+  client: MirthClientExt;
+  serverId: string;
+  /** For `--json`: who answered and how the connection was chosen. */
+  header: Record<string, unknown>;
+  redact: <T>(value: T) => T;
+}
+
+/**
+ * Connect for a logs command. `dir` only selects the tree's profile and is
+ * checked to be that installation, as for `diff`. Everything printed is
+ * redacted with the password and the env file's values, plus the tree's
+ * placeholder values from the environment.
+ */
+async function withLogSession(dir: string | undefined, flags: LogFlags, fn: (session: LogSession) => Promise<void>): Promise<void> {
+  const root = dir === undefined ? undefined : path.resolve(dir);
+  if (root) assertTree(root);
+  const conn = await selectConnection(root, flags);
+  const envFile = root ? await envFileFor(root, flags, conn) : flags.dotenv ? path.resolve(flags.dotenv) : conn.dotenv;
+  const env: Record<string, string | undefined> = envFile ? await readEnvFile(envFile) : {};
+  if (root) {
+    const overlaid = await loadEnv(envFile!);
+    for (const name of placeholderNames(await engine.implode({ root }))) env[name] = overlaid[name];
+  }
+  const secrets = serverTextSecrets(conn.password, env);
+  const treeServerId = root ? (await readMeta(root))?.serverId : undefined;
+  await withClient(conn, async (client, serverId) => {
+    assertTreeInstallation(treeServerId, serverId, conn);
+    await fn({
+      client,
+      serverId,
+      header: { target: targetOf(conn), serverId, connection: connectionJson(conn, serverId, envFile) },
+      redact: (value) => redactDeep(value, secrets),
+    });
+  }, { ...(envFile ? { envFile } : {}), quiet: flags.json });
+}
+
+/** `--follow`: one JSON object per line, or the text form. */
+function printLogLine(flags: LogFlags, kind: string, item: object, text: string): void {
+  process.stdout.write(flags.json && flags.follow ? `${JSON.stringify({ kind, ...item })}\n` : `${text}\n`);
+}
+
+/**
+ * Poll every `interval` seconds until Ctrl+C. A failed poll is reported and
+ * retried, so a brief outage doesn't end the tail; five in a row do.
+ */
+async function followLoop(intervalS: number, poll: () => Promise<void>): Promise<void> {
+  const stop = new AbortController();
+  const onSignal = () => stop.abort();
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  let failures = 0;
+  try {
+    while (!stop.signal.aborted) {
+      await delay(intervalS * 1000, undefined, { signal: stop.signal }).catch(() => undefined);
+      if (stop.signal.aborted) break;
+      try {
+        await poll();
+        failures = 0;
+      } catch (err) {
+        if (err instanceof ReasonError || ++failures >= 5) throw err;
+        process.stderr.write(`warning: poll failed, retrying: ${errorText(err)}\n`);
+      }
+    }
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+}
+
+function assertIntervalNeedsFollow(flags: LogFlags): void {
+  if (flags.interval !== undefined && !flags.follow) fail('--interval needs --follow', 'flag-conflict');
+}
+
+async function logsServer(dir: string | undefined, flags: LogFlags): Promise<void> {
+  const limit = parseLimit(flags.limit);
+  const interval = parseInterval(flags.interval);
+  assertIntervalNeedsFollow(flags);
+  const filtered = Boolean(flags.level || flags.grep);
+  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+    // Filtering happens here, not on the server, so read the whole window and keep the newest matches.
+    const keep = (items: ServerLogItem[]) => redact(items).filter(i => atLeast(i.level, flags.level) && matchesGrep(i, flags.grep));
+    const fetched = await client.getServerLogs(filtered ? MAX_LIMIT : limit);
+    const items = keep(fetched).slice(-limit);
+    if (flags.json && !flags.follow) {
+      writeJson({ kind: 'server', ...header, items });
+      return;
+    }
+    for (const item of items) printLogLine(flags, 'server', item, formatServerItem(item));
+    if (!flags.follow) return;
+    let last = fetched.at(-1)?.id ?? 0;
+    await followLoop(interval, async () => {
+      const fresh = (await client.getServerLogs(MAX_LIMIT, last)).filter(i => i.id > last);
+      if (fresh.length === MAX_LIMIT && fresh[0]!.id > last + 1) process.stderr.write(`warning: more than ${MAX_LIMIT} lines arrived between polls; ${fresh[0]!.id - last - 1} were skipped\n`);
+      for (const item of keep(fresh)) printLogLine(flags, 'server', item, formatServerItem(item));
+      last = fresh.at(-1)?.id ?? last;
+    });
+  });
+}
+
+async function logsConnections(dir: string | undefined, flags: LogFlags): Promise<void> {
+  const limit = parseLimit(flags.limit);
+  const interval = parseInterval(flags.interval);
+  assertIntervalNeedsFollow(flags);
+  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+    const channels = flags.channel?.length ? await channelsOnServer(client, flags.channel) : null;
+    const fetched = channels
+      ? (await Promise.all(channels.map(c => client.getConnectionLogs(limit, { channelId: c.id })))).flat().sort((a, b) => a.id - b.id)
+      : await client.getConnectionLogs(limit);
+    const items = redact(fetched.slice(-limit));
+    if (flags.json && !flags.follow) {
+      writeJson({ kind: 'connections', ...header, channels, items });
+      return;
+    }
+    for (const item of items) printLogLine(flags, 'connections', item, formatConnectionItem(item));
+    if (!flags.follow) return;
+    const wanted = channels ? new Set(channels.map(c => c.id)) : null;
+    let last = fetched.at(-1)?.id ?? 0;
+    if (last === 0) last = (await client.getConnectionLogs(1)).at(-1)?.id ?? 0;
+    await followLoop(interval, async () => {
+      const fresh = (await client.getConnectionLogs(MAX_LIMIT, { lastLogId: last })).filter(i => i.id > last);
+      for (const item of redact(fresh.filter(i => !wanted || wanted.has(i.channelId)))) printLogLine(flags, 'connections', item, formatConnectionItem(item));
+      last = fresh.at(-1)?.id ?? last;
+    });
+  });
+}
+
+async function logsEvents(dir: string | undefined, flags: LogFlags): Promise<void> {
+  const limit = parseLimit(flags.limit);
+  const since = flags.since === undefined ? undefined : parseSince(flags.since);
+  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+    const levels = eventLevels(flags.level);
+    const items = redact(await client.getEvents({
+      limit, ...(since ? { since } : {}), ...(levels ? { levels } : {}), ...(flags.name ? { name: flags.name } : {}), ...(flags.outcome ? { outcome: flags.outcome } : {}),
+    }));
+    if (flags.json) {
+      writeJson({ kind: 'events', ...header, since: since?.toISOString() ?? null, items });
+      return;
+    }
+    for (const event of items) process.stdout.write(`${formatEvent(event)}\n`);
+  });
+}
+
+async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<void> {
+  const limit = parseLimit(flags.limit);
+  const since = parseSince(flags.since ?? DEFAULT_ERRORS_SINCE);
+  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+    const idsAndNames = await client.getChannelIdsAndNames();
+    const selected = flags.channel?.length
+      ? await channelsOnServer(client, flags.channel, idsAndNames)
+      : [...idsAndNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    const counted = await Promise.all(selected.map(async c => ({ ...c, errored: await client.countErroredMessages(c.id, since) })));
+    const neverDeployed = counted.filter(c => c.errored === null).map(c => c.name);
+    let left = limit;
+    const channels: ChannelErrors[] = [];
+    for (const c of counted) {
+      if (!c.errored) continue;
+      const take = Math.min(left, c.errored);
+      const messages = take > 0 ? redact(await client.getErroredMessages(c.id, take, since)) : [];
+      left -= messages.length;
+      channels.push({ id: c.id, name: c.name, errored: c.errored, messages });
+    }
+    if (flags.json) {
+      writeJson({ kind: 'errors', ...header, since: since.toISOString(), checked: selected.length, neverDeployed, channels });
+      return;
+    }
+    const sinceText = flags.since ?? DEFAULT_ERRORS_SINCE;
+    if (channels.length === 0) process.stdout.write(`no errored messages in ${selected.length} channel(s) since ${since.toISOString()} (${sinceText})\n`);
+    for (const c of channels) process.stdout.write(`${formatChannelErrors(c)}\n`);
+    if (left === 0 && channels.some(c => c.messages.length < c.errored)) process.stderr.write(`note: showing at most ${limit} message(s); raise --limit (up to ${MAX_LIMIT}) or narrow with --channel or --since\n`);
+    if (neverDeployed.length) process.stderr.write(`note: never deployed, so no messages: ${neverDeployed.join(', ')}\n`);
+  });
+}
+
+const logsCommand = program.command('logs').description('Read the server log, connection log, audit events and channel errors (reads only)');
+const LOG_TREE_ARG = "working-tree directory (optional; selects the tree's profile and checks it is that installation)";
+const LIMIT_HELP = `most items to show, 1 to ${MAX_LIMIT} (default ${DEFAULT_LIMIT})`;
+const levelOption = (help: string) => new Option('--level <level>', help).choices(LEVELS);
+
+function addLogFlags(cmd: Command, follow: boolean): Command {
+  addConnectionFlags(cmd)
+    .option('--dotenv <path>', "env file whose values are redacted from the output (default: the tree's or the profile's)")
+    .option('--limit <n>', LIMIT_HELP)
+    .option('--json', follow ? 'print one JSON document; with --follow, one JSON object per line' : 'print the result as one JSON document on stdout', false);
+  if (follow) {
+    cmd.option('-f, --follow', 'keep polling and print new items until Ctrl+C', false)
+      .option('--interval <seconds>', `with --follow: seconds between polls, at least ${MIN_INTERVAL_S} (default ${DEFAULT_INTERVAL_S})`);
+  }
+  return cmd;
+}
+
+addLogFlags(logsCommand.command('server')
+  .description("The server log (the Server Log extension's in-memory buffer, not history), oldest first")
+  .argument('[dir]', LOG_TREE_ARG)
+  .addOption(levelOption('show only this level and above'))
+  .option('--grep <text>', 'show only lines containing this text (case-insensitive; message, category and stack)'), true)
+  .action((dir: string | undefined, flags: LogFlags) => logsServer(dir, flags));
+
+addLogFlags(logsCommand.command('connections')
+  .description("Connector state changes (connected, idle, error) from the dashboard's in-memory connection log, oldest first")
+  .argument('[dir]', LOG_TREE_ARG)
+  .option('--channel <name>', 'only this channel, by exact name or id (repeatable)', collect), true)
+  .action((dir: string | undefined, flags: LogFlags) => logsConnections(dir, flags));
+
+addLogFlags(logsCommand.command('events')
+  .description('Audit events from the database (deploys, logins, setting changes), oldest first')
+  .argument('[dir]', LOG_TREE_ARG)
+  .option('--since <when>', 'only events since a duration ago (30m, 1h, 2d) or an ISO 8601 date-time')
+  .addOption(levelOption('show only this level and above (INFO is every event)'))
+  .option('--name <text>', 'only events whose name contains this text')
+  .addOption(new Option('--outcome <outcome>', 'only events with this outcome').choices(OUTCOMES)), false)
+  .action((dir: string | undefined, flags: LogFlags) => logsEvents(dir, flags));
+
+addLogFlags(logsCommand.command('errors')
+  .description("Per channel, the count of errored messages in the window and each one's error text, never its content")
+  .argument('[dir]', LOG_TREE_ARG)
+  .option('--channel <name>', 'only this channel, by exact name or id (repeatable)', collect)
+  .option('--since <when>', `window start: a duration ago (30m, 1h, 2d) or an ISO 8601 date-time (default ${DEFAULT_ERRORS_SINCE})`), false)
+  .action((dir: string | undefined, flags: LogFlags) => logsErrors(dir, flags));
+
 addJsonFlag(addEnvFlag(addConnectionFlags(
   program
     .command('diff')
@@ -1918,9 +2154,7 @@ addJsonFlag(addEnvFlag(addConnectionFlags(
   const treeServerId = (await readMeta(root))?.serverId;
   const { fetched, serverId } = await withClient(conn, async (client, serverId) => {
     // Against another installation every resource would read as a difference.
-    if (treeServerId && treeServerId !== serverId) {
-      fail(`this tree belongs to installation ${treeServerId}, but ${urlOf(conn)} is installation ${serverId}; choose the server this tree was pulled from`, 'installation-mismatch');
-    }
+    assertTreeInstallation(treeServerId, serverId, conn);
     return { fetched: await client.getServerConfiguration(), serverId };
   }, { envFile, quiet: flags.json });
   const tree = await engine.implode({ root });
@@ -2342,7 +2576,7 @@ addJsonFlag(profileCommand.command('check')
     try {
       results.push({ name: n, ok: true, serverId: await loginCheck(connectionOfProfile(n, profiles[n]!, password)), problem: null });
     } catch (err) {
-      results.push({ name: n, ok: false, serverId: null, problem: scrub(describeError(err)) });
+      results.push({ name: n, ok: false, serverId: null, problem: scrubKnown(describeError(err)) });
     }
   }
   if (results.some(r => !r.ok)) process.exitCode = 1;
@@ -2440,19 +2674,19 @@ addExamples(program);
 program.parseAsync().catch(async (err: unknown) => {
   // Commander has already printed it and set the exit code.
   if (err instanceof CommanderError) return;
-  process.stderr.write(`error: ${scrub(describeError(err))}\n`);
+  process.stderr.write(`error: ${scrubKnown(describeError(err))}\n`);
   const code = (err as { code?: unknown } | null)?.code;
   const hint = typeof code === 'string' ? await certificateHint(code) : undefined;
   if (hint) process.stderr.write(`hint: ${hint}\n`);
   if (!(err instanceof ReasonError) && err instanceof Error && process.env.CHANNELVAULT_DEBUG) {
-    process.stderr.write(`${scrub(err.stack ?? '')}\n`);
+    process.stderr.write(`${scrubKnown(err.stack ?? '')}\n`);
   }
   process.exitCode = errorExitCode;
 }).finally(async () => {
   for (const unlock of unlocks.reverse()) {
     try { await unlock(); }
     catch (err) {
-      process.stderr.write(`error: could not release a lock: ${scrub(err instanceof Error ? err.message : String(err))}\n`);
+      process.stderr.write(`error: could not release a lock: ${scrubKnown(err instanceof Error ? err.message : String(err))}\n`);
       process.exitCode = errorExitCode;
     }
   }

@@ -1,0 +1,14 @@
+{
+  "linked-list": {
+    "com.mirth.connect.plugins.dashboardstatus.ConnectionLogItem": {
+      "logId": 23,
+      "channelId": "00000000-0000-4000-8000-000000000099",
+      "metadataId": 0,
+      "dateAdded": "2026-12-01 15:59:32.080",
+      "channelName": "Probe Errors",
+      "connectorType": "Source: Channel Reader  (JSON -> JSON)",
+      "eventState": "Idle",
+      "information": null
+    }
+  }
+}

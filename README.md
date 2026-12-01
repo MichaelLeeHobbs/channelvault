@@ -78,6 +78,7 @@ channelvault status <dir>                   # summary of a tree
 channelvault backup                         # live server -> ~/.channelvault/backups/<server>-<UTC time>.xml
 channelvault restore [file]                 # backup -> live server (default: newest of this server)
 channelvault channel pause|resume|stop|start <dir> <channel...>   # runtime state (see Channel runtime state)
+channelvault logs server|connections|events|errors [dir]        # read logs and channel errors (see Logs)
 channelvault profile list|add|set|set-password|remove|check|repin   # saved connections (see Connection profiles)
 ```
 
@@ -85,12 +86,13 @@ channelvault profile list|add|set|set-password|remove|check|repin   # saved conn
 
 `diff` exits 0 when the tree matches the server, 1 when they differ, and 2 on any error (including a bad flag), so a scheduled drift check can tell drift from an outage. It compares content: Mirth bumps revision numbers and timestamps on any save (even an unchanged one in the Administrator) and on a restore, so those are reported as a note ("pull to update the tree's baseline") and don't count as differences. When a `{{env:NAME}}` placeholder at a value the server also holds can't be filled, from the env file or the environment, `diff` exits 2 rather than reporting every secret as drift: `[env-missing]` when the env file it looked for doesn't exist (the message names it), `[env-incomplete]` naming the variables an existing env file lacks. Pass `--dotenv`, or set the profile's `dotenv`. A placeholder used only by a resource the server doesn't have yet (a new channel) is named in a note instead.
 
-For scripts, CI and AI agents, `status`, `diff`, `push --plan-only` and `channel <action> --plan-only` take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
+For scripts, CI and AI agents, `status`, `diff`, `push --plan-only`, `channel <action> --plan-only` and the `logs` commands take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
 
 - `status --json`: `{ root, source, pulledAt, engineVersion, serverId, connection, counts }`. Without connecting, `connection` says which profile a read would use and whether its password is configured (`{ profile, url, user, source, passwordConfigured }`), or why there is none (`{ problem }`).
 - `diff --json`: `{ clean, serverId, connection, files: [{ path, change }], secretDrift, staleRevisions, notes, patch }`, where `change` is `modified`, `only-in-tree` or `only-on-server` and `patch` is the redacted unified diff.
 - `push --plan-only --json`: `{ target, mode, serverId, connection, changes: [{ kind, op, id, label }], conflicts, serverOnly, notPushed, wouldStop }` (plus `redeploy` and `notRedeployed` with `--deploy`, and `pause` with `--pause`, as in `channel`'s `channels`). `wouldStop` lists what would refuse a real push with the same flags, such as unconfirmed deletions or conflicts.
 - `channel <action> --plan-only --json`: `{ action, target, serverId, connection, channels: [{ id, name, state, target, change, note? }], wouldStop }`, where `state` is the channel's state now (`STARTED`, `PAUSED`, `STOPPED`, `UNDEPLOYED`, or a transition such as `STARTING`), `target` the state the action leaves it in, and `note` why a channel with `change: false` is skipped.
+- `logs <kind> --json`: see [Logs](#logs) for each kind's document.
 - `connection` in a live command's document is `{ profile, url, user, source, passwordSource, serverId, tlsFingerprint, insecure, envFile }`, never the password. Without `--json`, live commands print the same as one `connection:` line on stderr after verifying the server.
 
 `pull` and `explode` replace `server/`, `channels/`, `codeTemplates/` and `channelGroups/` in `<dir>`, so they refuse a directory that has any of those but no `channelvault.json`, an unreadable `channelvault.json`, or a `--dotenv` file inside one of those directories. All of this is checked before anything is written.
@@ -196,6 +198,33 @@ channelvault channel resume ./mirth "ADT Router" "Lab Router" --profile prod
 - After acting it prints an undo command that reverses exactly what changed, with the same connection options (passwords omitted). A channel stopped from paused is undone by a `start` followed by a `pause`.
 - `--plan-only` lists each channel with its current and target state and what would stop the command, and changes nothing.
 
+## Logs
+
+After a push or a deploy, `logs` answers "is it working?" without the Administrator. It only reads: like `diff`, it needs no typed profile, but the installation check and certificate pinning apply. `[dir]` is optional and only selects the tree's profile (and checks the server is that installation); `--profile` or `MIRTH_*` work without one.
+
+```
+channelvault logs errors ./mirth --since 1h                      # errored messages per channel, error text only
+channelvault logs server --profile prod --level WARN --follow    # tail warnings and errors until Ctrl+C
+channelvault logs connections ./mirth --channel "ADT Router"     # connectors connecting, idling, erroring
+channelvault logs events --profile prod --outcome FAILURE --since 1d
+```
+
+- `logs server [--level ERROR|WARN|INFO] [--grep <text>]`: the Server Log extension's in-memory buffer (recent lines, not history). `--level` is a minimum; `--grep` matches the message, category and stack, case-insensitively.
+- `logs connections [--channel <name>]...`: connector state changes from the dashboard's in-memory connection log.
+- `logs events [--since <when>] [--level] [--name <text>] [--outcome SUCCESS|FAILURE]`: the audit log in the database (deploys, logins, setting changes). `--name` matches part of the event name.
+- `logs errors [--channel <name>]... [--since <when>]`: for each channel, how many messages errored in the window (default the last 24 hours), and the error text of the newest of them: the processing, postprocessor and response errors each errored connector stored. **Never message content.** Mirth sends error text only together with the content, so the content crosses the connection and is dropped before anything is printed. Channels never deployed have no messages and are named in a note.
+- `--since` takes a duration (`30m`, `1h`, `2d`) or an ISO 8601 date or date-time (local time without a zone). `--channel` takes an exact name or id, like `channel pause` (`[channel-unknown]`, `[channel-ambiguous]`).
+- `--limit` caps what is printed: 100 by default, at most 1000 (`[bad-limit]`). For `logs errors` it caps the messages shown across all channels; the counts are always complete.
+- Every kind prints oldest first. `server` and `connections` take `--follow` (`-f`): print, then poll for new items every `--interval` seconds (default 5, at least 2) until Ctrl+C. A failed poll is reported and retried; five in a row end the command.
+- A missing or disabled Server Log or Dashboard Connector Status Monitor extension is `[log-unavailable]`.
+- `--json` prints one document; with `--follow`, one JSON object per item per line, each with a `kind`. The documents:
+  - `server`: `{ kind: "server", target, serverId, connection, items: [{ id, date, level, category, thread, message, throwable }] }`. `date` is the server's own text, such as `2026-12-01 15:53:54.199 UTC`; `throwable` is the stack or null.
+  - `connections`: `{ kind: "connections", target, serverId, connection, channels, items: [{ id, date, channelId, channelName, metaDataId, connector, event, information }] }`. `channels` is `[{ id, name }]` for `--channel`, else null; `date` is server local time without a zone, as Mirth sends it.
+  - `events`: `{ kind: "events", target, serverId, connection, since, items: [{ id, date, level, name, outcome, userId, ipAddress, attributes }] }`. `date` and `since` are ISO 8601 UTC (`since` null without `--since`); `level` is `INFORMATION`, `WARNING` or `ERROR`; `attributes` maps names to text.
+  - `errors`: `{ kind: "errors", target, serverId, connection, since, checked, neverDeployed, channels: [{ id, name, errored, messages: [{ messageId, receivedDate, connectors: [{ metaDataId, name, status, processing, postProcessor, response }] }] }] }`. Only channels with errors are listed; `checked` is how many were counted and `neverDeployed` names those with no message store.
+
+**Redaction, and its limits.** Every printed string, in text and JSON, has the connection password removed whatever its length, and the values in the env file (`--dotenv`, else the tree's or the profile's; values under three characters and `true`/`false` excepted), and with a tree also its placeholder values from the environment. Credentials in recognisable formats (URL credentials, private keys, tokens, `Authorization` headers, JSON or XML password fields) and configuration-map values in Mirth's own event text are redacted too. `--grep` runs on the redacted text. This can't catch everything: **log lines and exception text can quote PHI** (a field value in a failed parse) **or a credential in a shape no rule knows**. Review `logs` output before pasting it into a ticket, a chat or an AI tool you don't control.
+
 ## Backups
 
 `backup` saves the server's configuration exactly as the Administrator's *Backup Config* does, so the Administrator can restore it too. `restore` puts one back. They are for recovery, outside the git workflow: the tree is what you review and promote.
@@ -243,6 +272,7 @@ An agent can safely edit a tree and check its work. Pushing, restoring and anyth
 - `{{env:NAME}}` is a placeholder for a secret kept outside git. Never replace one with a real value, and never read, print or copy `.env`, `.secrets/`, `.backup/`, `~/.channelvault/credentials`, a profile's env file or `~/.channelvault/backups/`.
 - channelvault finds the server itself: the tree's `channelvault.json` names its installation, and the matching connection profile supplies the login. Don't pass `--host`, `--pass` or `--insecure`, and don't set `MIRTH_*` variables. If a command fails with a reason code such as `[no-connection]`, `[no-password]`, `[env-missing]`, `[env-incomplete]` or `[tls-pin-mismatch]`, stop and tell a person; only they can add, change or remove a profile, set its password or repin its certificate.
 - Check your work with `channelvault diff mirth --json` (exit 0: matches the server, 1: differs) and `channelvault push mirth --plan-only --json`, which shows what a push would change and `wouldStop` reasons.
+- After a person deploys, check the result with `channelvault logs errors mirth --since 30m --json` and `channelvault logs server mirth --level WARN --json`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.
 - Do not run `channelvault push` (other than with `--plan-only`), `restore`, `pull` or `channel pause|resume|stop|start`, and never pass `--force`, `--allow-deletes` or `--yes`. Summarise the plan and let a person push.
 ```
 

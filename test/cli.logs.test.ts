@@ -1,0 +1,236 @@
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { CanonicalConfig } from '../src/types.js';
+import { startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
+import { runCli, startCli } from './helpers/cli.js';
+
+const fixtureText = (name: string): string => readFileSync(new URL(`./fixtures/logs/${name}`, import.meta.url), 'utf8');
+const fixture = (name: string): Record<string, unknown> => JSON.parse(fixtureText(name)) as Record<string, unknown>;
+
+const PASSWORD = 'Sup3r-Secret-Pw';
+const ENV_SECRET = 'db-pass-from-env';
+
+function config(): CanonicalConfig {
+  return {
+    '@version': '4.5.2',
+    channels: { channel: [
+      { id: 'c1', name: 'ADT Router', revision: 1, exportData: { metadata: { enabled: true } } },
+      { id: 'c2', name: 'Lab Feed', revision: 1, exportData: { metadata: { enabled: true } } },
+      { id: 'c3', name: 'Never Deployed', revision: 1, exportData: { metadata: { enabled: true } } },
+    ] },
+  };
+}
+
+function serverLog(items: Array<{ id: number; level?: string; message: string; throwable?: string }>): FakeResponse {
+  const list = items.map(i => ({ id: i.id, level: i.level ?? 'INFO', date: `2026-12-01 10:00:0${i.id % 10}.000 UTC`, threadName: 't', category: 'com.example.Cat', lineNumber: 1, message: i.message, throwableInformation: i.throwable ?? null }))
+    .sort((a, b) => b.id - a.id);
+  return { status: 200, body: { list: list.length ? { 'com.mirth.connect.plugins.serverlog.ServerLogItem': list } : null } };
+}
+
+let dir: string, mirth: FakeMirth, env: NodeJS.ProcessEnv, handlers: Array<(r: FakeRequest) => FakeResponse | undefined>;
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'channelvault-logs-'));
+  mirth = await startFakeMirth(config());
+  handlers = [];
+  mirth.onRequest = (r) => { for (const h of handlers) { const res = h(r); if (res) return res; } };
+  env = { MIRTH_HOST: '127.0.0.1', MIRTH_PORT: String(mirth.port), MIRTH_USER: 'u', MIRTH_PASS: PASSWORD, MIRTH_PROFILE: '' };
+});
+afterEach(async () => {
+  await mirth?.close();
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+const run = (...args: string[]) => runCli([...args, '--no-https'], env);
+const on = (path: string, respond: (r: FakeRequest) => FakeResponse) => handlers.push(r => (r.path === `/api${path}` ? respond(r) : undefined));
+
+describe('logs server', () => {
+  it('prints the 4.5.2 buffer oldest first, and --json gives one document with the connection', async () => {
+    on('/extensions/serverlog', () => ({ status: 200, body: fixture('serverlog.4.5.2.json') }));
+    const text = await run('logs', 'server');
+    expect(text.status, text.stderr).toBe(0);
+    const lines = text.stdout.split('\n').filter(l => /^\d{4}-/.test(l));
+    expect(lines.length).toBe(3);
+    expect(lines).toEqual([...lines].sort());
+    const json = await run('logs', 'server', '--json');
+    expect(json.status, json.stderr).toBe(0);
+    const doc = JSON.parse(json.stdout) as { kind: string; serverId: string; items: Array<{ id: number }>; connection: { url: string } };
+    expect(doc).toMatchObject({ kind: 'server', serverId: mirth.serverId, connection: { url: `http://127.0.0.1:${mirth.port}` } });
+    expect(doc.items.map(i => i.id)).toEqual([3, 4, 5]);
+    expect(json.stderr).toBe('');
+  });
+
+  it('asks Mirth for --limit lines, and for the most it allows when filtering, then keeps the newest matches', async () => {
+    const asked: string[] = [];
+    on('/extensions/serverlog', (r) => {
+      asked.push(r.query.fetchSize!);
+      return serverLog([
+        { id: 1, level: 'ERROR', message: 'old error' }, { id: 2, level: 'INFO', message: 'chatter' },
+        { id: 3, level: 'WARN', message: 'Disk low' }, { id: 4, level: 'ERROR', message: 'new error' },
+      ]);
+    });
+    expect((await run('logs', 'server', '--limit', '2')).status).toBe(0);
+    const r = await run('logs', 'server', '--level', 'WARN', '--grep', 'ERROR', '--limit', '1', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect((JSON.parse(r.stdout) as { items: Array<{ message: string }> }).items.map(i => i.message)).toEqual(['new error']);
+    expect(asked).toEqual(['2', '1000']);
+  });
+
+  it('redacts the password, env-file values and URL credentials from every line, before --grep sees it', async () => {
+    const envFile = path.join(dir, 'prod.env');
+    await writeFile(envFile, `DB_PASS=${ENV_SECRET}\nFLAG=1\n`);
+    on('/extensions/serverlog', () => serverLog([
+      { id: 1, level: 'ERROR', message: `login failed for u/${PASSWORD}`, throwable: `java.sql.SQLException: auth ${ENV_SECRET}\tat x.y(Z.java:1)` },
+      { id: 2, level: 'ERROR', message: 'connect jdbc:postgresql://svc:Hunter2pw@db/x failed' },
+    ]));
+    const r = await run('logs', 'server', '--dotenv', envFile);
+    expect(r.status, r.stderr).toBe(0);
+    for (const secret of [PASSWORD, ENV_SECRET, 'Hunter2pw']) expect(r.stdout + r.stderr).not.toContain(secret);
+    expect(r.stdout).toContain('login failed for u/<redacted>');
+    const grep = await run('logs', 'server', '--dotenv', envFile, '--grep', ENV_SECRET, '--json');
+    expect((JSON.parse(grep.stdout) as { items: unknown[] }).items).toEqual([]);
+  });
+
+  it('--follow prints only items newer than the last id seen, one JSON object per line', async () => {
+    let polls = 0;
+    on('/extensions/serverlog', (r) => {
+      if (r.query.lastLogId === undefined) return serverLog([{ id: 1, message: 'first' }, { id: 2, message: 'second' }]);
+      polls++;
+      // The first poll repeats id 2, which must not print twice.
+      return serverLog(Number(r.query.lastLogId) < 3 ? [{ id: 2, message: 'second' }, { id: 3, message: 'third' }] : polls === 2 ? [{ id: 4, message: 'fourth' }] : []);
+    });
+    const cli = startCli(['logs', 'server', '--follow', '--interval', '2', '--json', '--no-https'], env);
+    await cli.waitFor('"fourth"');
+    cli.child.kill('SIGINT');
+    const result = await cli.finished;
+    const ids = result.stdout.trim().split('\n').map(l => (JSON.parse(l) as { kind: string; id: number }));
+    expect(ids.map(i => i.id)).toEqual([1, 2, 3, 4]);
+    expect(ids.every(i => i.kind === 'server')).toBe(true);
+    const lastLogIds = mirth.requests.filter(q => q.path.endsWith('/serverlog')).map(q => q.query.lastLogId);
+    expect(lastLogIds.slice(0, 3)).toEqual([undefined, '2', '3']);
+    // Windows has no catchable SIGINT for a child; elsewhere Ctrl+C ends the tail cleanly.
+    if (process.platform !== 'win32') expect(result.status, result.stderr).toBe(0);
+  }, 30_000);
+
+  it('a missing or disabled Server Log extension is [log-unavailable], not a raw 404', async () => {
+    const r = await run('logs', 'server');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/error: \[log-unavailable\] server logs are unavailable: the Server Log extension/);
+  });
+
+  it(`refuses a --limit over the hard maximum, and --interval without --follow`, async () => {
+    const r = await run('logs', 'server', '--limit', '5000');
+    expect(r.stderr).toContain('[bad-limit]');
+    expect(r.status).toBe(1);
+    expect((await run('logs', 'server', '--interval', '3')).stderr).toContain('[flag-conflict]');
+    expect(mirth.requests).toEqual([]);
+  });
+});
+
+describe('logs connections', () => {
+  it('--channel resolves by exact name or id and reads each channel\'s log', async () => {
+    on('/extensions/dashboardstatus/connectionLogs/c2', () => ({ status: 200, body: fixture('connectionlogs.single.4.5.2.json') }));
+    const r = await run('logs', 'connections', '--channel', 'Lab Feed', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    const doc = JSON.parse(r.stdout) as { kind: string; channels: unknown; items: Array<{ event: string; connector: string }> };
+    expect(doc.kind).toBe('connections');
+    expect(doc.channels).toEqual([{ id: 'c2', name: 'Lab Feed' }]);
+    expect(doc.items).toEqual([expect.objectContaining({ event: 'Idle', connector: 'Source: Channel Reader  (JSON -> JSON)' })]);
+  });
+
+  it('an unknown channel is refused with the channel command\'s reason code', async () => {
+    const r = await run('logs', 'connections', '--channel', 'Nope');
+    expect(r.stderr).toContain('[channel-unknown]');
+    expect(r.status).toBe(1);
+  });
+
+  it('every channel by default, as text', async () => {
+    on('/extensions/dashboardstatus/connectionLogs', () => ({ status: 200, body: fixture('connectionlogs.4.5.2.json') }));
+    const r = await run('logs', 'connections');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim().split('\n')).toHaveLength(3);
+    expect(r.stdout).toMatch(/\| (Source|Destination): .+: \w+/);
+  });
+});
+
+describe('logs events', () => {
+  it('passes the filters to Mirth in the forms it accepts', async () => {
+    on('/events', () => ({ status: 200, body: fixture('events.3.12.0.json') }));
+    const r = await run('logs', 'events', '--since', '2026-11-30T00:00:00Z', '--level', 'WARN', '--name', 'login', '--outcome', 'FAILURE', '--limit', '5', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    const doc = JSON.parse(r.stdout) as { kind: string; since: string; items: Array<{ name: string }> };
+    expect(doc).toMatchObject({ kind: 'events', since: '2026-11-30T00:00:00.000Z' });
+    expect(doc.items.length).toBeGreaterThan(0);
+    const url = mirth.requests.find(q => q.path === '/api/events')!;
+    expect(url.query).toMatchObject({ limit: '5', startDate: '2026-11-30T00:00:00.000+0000', name: 'login', outcome: 'FAILURE' });
+    // Mirth's level filter is an exact set, so a minimum of WARN is both levels.
+    expect(url.queryAll.level).toEqual(['WARNING', 'ERROR']);
+  });
+
+  it('INFO and no --level send no level filter: every event', async () => {
+    on('/events', () => ({ status: 200, body: { list: null } }));
+    expect((await run('logs', 'events', '--level', 'INFO')).status).toBe(0);
+    expect((await run('logs', 'events')).status).toBe(0);
+    expect(mirth.requests.filter(q => q.path === '/api/events').map(q => q.queryAll.level)).toEqual([undefined, undefined]);
+  });
+
+  it('refuses a --since it cannot read', async () => {
+    const r = await run('logs', 'events', '--since', 'last tuesday');
+    expect(r.stderr).toContain('[bad-since]');
+  });
+});
+
+describe('logs errors', () => {
+  beforeEach(() => {
+    on('/channels/c1/messages/count', () => ({ status: 200, body: { long: 2 } }));
+    on('/channels/c2/messages/count', () => ({ status: 200, body: { long: 0 } }));
+    on('/channels/c3/messages/count', () => ({ status: 500, raw: fixtureText('count.notdeployed.3.12.0.xml') }));
+    on('/channels/c1/messages', () => {
+      const json = fixture('messages.error.4.5.2.json') as { list: { message: Array<{ connectorMessages: { entry: { connectorMessage: Record<string, unknown> } } }> } };
+      const cm = json.list.message[0]!.connectorMessages.entry.connectorMessage;
+      cm.raw = { content: 'PID|1||PHI-MARKER-123^^^MRN||DOE^JANE' };
+      cm.encoded = { content: 'PHI-MARKER-123' };
+      return { status: 200, body: json };
+    });
+  });
+
+  it('counts errored messages per channel and shows error text, never message content', async () => {
+    const r = await run('logs', 'errors', '--since', '1h', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('PHI-MARKER');
+    const doc = JSON.parse(r.stdout) as { kind: string; checked: number; neverDeployed: string[]; channels: Array<{ name: string; errored: number; messages: Array<{ connectors: Array<{ processing: string }> }> }> };
+    expect(doc).toMatchObject({ kind: 'errors', checked: 3, neverDeployed: ['Never Deployed'] });
+    expect(doc.channels.map(c => [c.name, c.errored])).toEqual([['ADT Router', 2]]);
+    expect(doc.channels[0]!.messages[0]!.connectors[0]!.processing).toContain('Preprocessor Script error');
+    const asked = mirth.requests.find(q => q.path === '/api/channels/c1/messages')!;
+    expect(asked.query).toMatchObject({ status: 'ERROR', includeContent: 'true', limit: '2' });
+    expect(asked.query.startDate).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+0000$/);
+  });
+
+  it('as text, names the channel, the count and each connector\'s error', async () => {
+    const r = await run('logs', 'errors', '--channel', 'ADT Router', '--limit', '1');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('ADT Router: 2 errored message(s), newest 1 shown');
+    expect(r.stdout).toContain('Source [processing]:');
+    expect(r.stdout).not.toContain('PHI-MARKER');
+    expect(r.stderr).toContain('note: showing at most 1 message(s)');
+  });
+});
+
+describe('logs with a tree', () => {
+  it("refuses a tree from another installation, as diff does", async () => {
+    const tree = path.join(dir, 'tree');
+    expect((await run('pull', tree)).status).toBe(0);
+    const other = await startFakeMirth(config());
+    try {
+      const r = await runCli(['logs', 'events', tree, '--no-https'], { ...env, MIRTH_PORT: String(other.port) });
+      expect(r.stderr).toContain('[installation-mismatch]');
+      expect(r.status).toBe(1);
+    } finally {
+      await other.close();
+    }
+  });
+});
