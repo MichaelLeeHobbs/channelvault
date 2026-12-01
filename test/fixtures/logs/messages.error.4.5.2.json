@@ -1,0 +1,104 @@
+{
+  "list": {
+    "message": [
+      {
+        "messageId": 4494,
+        "serverId": "00000000-0000-4000-8000-000000000501",
+        "channelId": "00000000-0000-4000-8000-000000000099",
+        "receivedDate": {
+          "time": 1796140802306,
+          "timezone": "Etc/UTC"
+        },
+        "processed": true,
+        "connectorMessages": {
+          "@class": "linked-hash-map",
+          "entry": {
+            "int": 0,
+            "connectorMessage": {
+              "messageId": 4494,
+              "metaDataId": 0,
+              "channelId": "00000000-0000-4000-8000-000000000099",
+              "channelName": "Probe Errors",
+              "connectorName": "Source",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796140802306,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-000000000099",
+                "messageId": 4494,
+                "metaDataId": 0,
+                "contentType": "RAW",
+                "content": "undefined",
+                "dataType": "JSON"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": [
+                      {
+                        "string": "batchSequenceId",
+                        "int": 4494
+                      },
+                      {
+                        "string": "batchId",
+                        "long": 1
+                      },
+                      {
+                        "string": "destinationSet",
+                        "linked-hash-set": null
+                      },
+                      {
+                        "string": "batchComplete",
+                        "boolean": false
+                      }
+                    ]
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false,
+                "content": "Preprocessor Script error\nERROR MESSAGE: Error running preprocessor scripts\ncom.mirth.connect.server.MirthJavascriptTransformerException: \nSOURCE CODE:\t\n94:         }\n95:         eval('importPackage(' + Packages.java.lang.Class.forName(className).getPackage().getName() + ')');\n96:     }\n97: }\n98: function doScript() {\n99: throw 'db connect failed jdbc:postgresql://svc:Hunter2pw@db/x'; \n100: }\nLINE NUMBER:\t99\nDETAILS:\tdb connect failed jdbc:postgresql://svc:Hunter2pw@db/x\n\tat 00000000-0000-4000-8000-000000000099_Preprocessor:99 (doScript)\n\tat 00000000-0000-4000-8000-000000000099_Preprocessor:101\n\tat com.mirth.connect.server.util.javascript.JavaScriptUtil.executeScript(JavaScriptUtil.java:620)\n"
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false,
+                "content": "Postprocessor Script error\nERROR MESSAGE: Error running postprocessor scripts\ncom.mirth.connect.server.MirthJavascriptTransformerException: \nSOURCE CODE:\t\n95:         eval('importPackage(' + Packages.java.lang.Class.forName(className).getPackage().getName() + ')');\n96:     }\n97: }\n98: function doScript() {\n99: // postprocessingScript 33: route by message type\n100: var type = msg['MSH']['MSH.9']['MSH.9.1'].toString();\n101: var routes = { 'ADT': 'adt', 'ORM': \"orders\", 'ORU': 'results' };\n102: channelMap.put('route', routes[type] || 'unknown'); \n103: }\nLINE NUMBER:\t100\nDETAILS:\tReferenceError: \"msg\" is not defined.\n\tat 00000000-0000-4000-8000-000000000099_Postprocessor:100 (doScript)\n\tat 00000000-0000-4000-8000-000000000099_Postprocessor:104\n\tat com.mirth.connect.server.util.javascript.JavaScriptUtil.executeScript(JavaScriptUtil.java:620)\n"
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 3,
+              "sendAttempts": 0,
+              "chainId": 0,
+              "orderId": 0
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "linked-list": {
+    "com.mirth.connect.plugins.dashboardstatus.ConnectionLogItem": [
+      {
+        "logId": 14,
+        "channelId": "00000000-0000-4000-8000-000000000004",
+        "metadataId": 0,
+        "dateAdded": "2026-12-01 15:54:59.999",
+        "channelName": "Batch Poller",
+        "connectorType": "Source: JavaScript Reader  (JSON -> JSON)",
+        "eventState": "Idle",
+        "information": null
+      },
+      {
+        "logId": 13,
+        "channelId": "00000000-0000-4000-8000-000000000004",
+        "metadataId": 0,
+        "dateAdded": "2026-12-01 15:54:59.999",
+        "channelName": "Batch Poller",
+        "connectorType": "Source: JavaScript Reader  (JSON -> JSON)",
+        "eventState": "Reading",
+        "information": null
+      },
+      {
+        "logId": 12,
+        "channelId": "00000000-0000-4000-8000-000000000002",
+        "metadataId": 3,
+        "dateAdded": "2026-12-01 15:54:47.858",
+        "channelName": "ADT Inbound Router",
+        "connectorType": "Destination: Channel Writer - To Channel Writer",
+        "eventState": "Disconnected",
+        "information": null
+      }
+    ]
+  }
+}

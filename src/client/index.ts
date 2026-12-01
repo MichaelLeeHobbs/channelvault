@@ -29,6 +29,12 @@ import { isSecretKey } from '../secrets/index.js';
 import type { StateAction } from '../channelState.js';
 import type { ApiError, CanonicalConfig, ClientConfig, MirthClient } from '../types.js';
 import { liveConfiguration } from './validate.js';
+import { elementsOf, wrapped } from './shape.js';
+import {
+  connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf,
+  type ConnectionLogItem, type ErroredMessage, type EventItem, type ServerLogItem,
+} from './logs.js';
+import { ReasonError } from '../profiles.js';
 
 /** TLS verification failures, typically a self-signed or privately issued server certificate. */
 export const UNTRUSTED_CERT_CODES: ReadonlySet<string> = new Set([
@@ -162,6 +168,34 @@ export interface MirthClientExt extends MirthClient {
   getChannelIdsAndNames(): Promise<Map<string, string>>;
   /** POST /channels/{id}/_pause, _resume, _stop or _start; throws if Mirth reports an error. */
   setChannelState(id: string, action: StateAction): Promise<void>;
+  /**
+   * The newest `fetchSize` server-log lines after `lastLogId`, from the Server
+   * Log extension's in-memory buffer. `[log-unavailable]` when the extension
+   * is missing or disabled.
+   */
+  getServerLogs(fetchSize: number, lastLogId?: number): Promise<ServerLogItem[]>;
+  /** Connector state changes, in memory; with `lastLogId` Mirth returns every newer item and ignores `fetchSize`. */
+  getConnectionLogs(fetchSize: number, opts?: { lastLogId?: number; channelId?: string }): Promise<ConnectionLogItem[]>;
+  getEvents(filter: EventFilter): Promise<EventItem[]>;
+  /** Messages with an errored connector since `since`; null when the channel has never been deployed, so it has no message store. */
+  countErroredMessages(channelId: string, since?: Date): Promise<number | null>;
+  /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
+  getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number): Promise<ErroredMessage[]>;
+}
+
+export interface EventFilter {
+  limit: number;
+  since?: Date;
+  /** Exact levels: INFORMATION, WARNING, ERROR. */
+  levels?: string[];
+  /** Mirth matches it as a substring of the event name. */
+  name?: string;
+  outcome?: 'SUCCESS' | 'FAILURE';
+}
+
+/** The one date form Mirth's query parameters accept on 3.12 and 4.5 (ISO with `Z` or `+00:00` is a 404). */
+export function mirthDate(date: Date): string {
+  return date.toISOString().replace('Z', '+0000');
 }
 
 /** Internal HTTP verbs we use. */
@@ -456,6 +490,64 @@ class MirthClientImpl implements MirthClientExt {
     await this.request('POST', `/channels/${encodeURIComponent(id)}/_${action}`, { query: { returnErrors: true } });
   }
 
+  async getServerLogs(fetchSize: number, lastLogId?: number): Promise<ServerLogItem[]> {
+    const json = await this.extensionJson('/extensions/serverlog', { fetchSize, lastLogId }, 'Server Log', 'server log');
+    return serverLogItemsOf(json);
+  }
+
+  async getConnectionLogs(fetchSize: number, opts: { lastLogId?: number; channelId?: string } = {}): Promise<ConnectionLogItem[]> {
+    const where = opts.channelId ? `/${encodeURIComponent(opts.channelId)}` : '';
+    const json = await this.extensionJson(`/extensions/dashboardstatus/connectionLogs${where}`, { fetchSize, lastLogId: opts.lastLogId }, 'Dashboard Connector Status Monitor', 'connection log');
+    return connectionLogItemsOf(json);
+  }
+
+  async getEvents(filter: EventFilter): Promise<EventItem[]> {
+    const response = await this.request('GET', '/events', {
+      query: {
+        limit: filter.limit,
+        startDate: filter.since ? mirthDate(filter.since) : undefined,
+        level: filter.levels,
+        name: filter.name,
+        outcome: filter.outcome,
+      },
+      headers: { Accept: 'application/json' },
+    });
+    return eventsOf(await this.readJson(response, 'events'));
+  }
+
+  async countErroredMessages(channelId: string, since?: Date): Promise<number | null> {
+    const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/count`, {
+      query: { status: 'ERROR', startDate: since ? mirthDate(since) : undefined },
+      headers: { Accept: 'application/json' },
+    }).catch((err: Error & ApiError) => {
+      // A never-deployed channel: 500 with a ChannelDoesNotExistException whose
+      // XML tag `readableBody` strips, leaving its detail message (3.12, 4.5.2).
+      if (err.status === 500 && /channel IDs do not exist|ChannelDoesNotExist/.test(String(err.body ?? ''))) return null;
+      throw err;
+    });
+    return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
+  }
+
+  async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0): Promise<ErroredMessage[]> {
+    // Without includeContent the error text is left out too (verified on
+    // 4.5.2), so content comes over the wire and erroredMessagesOf drops it.
+    const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
+      query: { status: 'ERROR', limit, offset, includeContent: true, startDate: since ? mirthDate(since) : undefined },
+      headers: { Accept: 'application/json' },
+    });
+    return erroredMessagesOf(await this.readJson(response, 'messages'));
+  }
+
+  private async extensionJson(path: string, query: Record<string, unknown>, extension: string, what: string): Promise<unknown> {
+    const response = await this.request('GET', path, { query, headers: { Accept: 'application/json' } }).catch((err: Error & ApiError) => {
+      if (err.status === 404) {
+        throw new ReasonError(`${what}s are unavailable: the ${extension} extension is not installed or is disabled on this server; enable it in the Administrator's Extensions view`, 'log-unavailable');
+      }
+      throw err;
+    });
+    return this.readJson(response, what);
+  }
+
   private async readJson(response: Response, what: string): Promise<unknown> {
     const text = await response.text();
     try { return text.trim() === '' ? null : JSON.parse(text) as unknown; }
@@ -554,7 +646,8 @@ class MirthClientImpl implements MirthClientExt {
       if (value === undefined || value === null) {
         continue;
       }
-      searchParams.append(key, String(value));
+      // Mirth reads a repeated parameter as a set (`level=WARNING&level=ERROR`).
+      for (const v of Array.isArray(value) ? value : [value]) searchParams.append(key, String(v));
     }
 
     const qs = searchParams.toString();
@@ -594,21 +687,6 @@ class MirthClientImpl implements MirthClientExt {
     error.body = text;
     return error;
   }
-}
-
-/** Mirth's JSON sends a lone list element as an object, and an empty list as an empty string or null. */
-function elementsOf(value: unknown): unknown[] {
-  if (Array.isArray(value)) return value;
-  return value === undefined || value === null || value === '' ? [] : [value];
-}
-
-/** The value under a wrapper key (`list`, `map`); a missing or non-object body is not the expected response. */
-function wrapped(json: unknown, key: string, what: string): Record<string, unknown> | null {
-  if (json === null || typeof json !== 'object' || !(key in json)) throw new Error(`invalid ${what} response: no "${key}"`);
-  const inner = (json as Record<string, unknown>)[key];
-  if (inner === null || inner === '') return null;
-  if (typeof inner !== 'object' || Array.isArray(inner)) throw new Error(`invalid ${what} response: "${key}" is not an object`);
-  return inner as Record<string, unknown>;
 }
 
 /** GET /channels/statuses: each top-level status's channel and state; connector statuses nest below and are ignored. */

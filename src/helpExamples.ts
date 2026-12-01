@@ -121,6 +121,46 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     readme: 'channel-runtime-state',
   },
   ...channelActions,
+  logs: {
+    examples: [
+      { run: 'channelvault logs errors ./mirth --since 1h', note: 'errored messages per channel since an hour ago, error text only' },
+      { run: 'channelvault logs server --profile prod --level WARN --follow', note: 'tail warnings and errors until Ctrl+C' },
+      { run: 'channelvault logs events --profile prod --outcome FAILURE --since 1d' },
+    ],
+    readme: 'logs',
+  },
+  'logs server': {
+    examples: [
+      { run: 'channelvault logs server --profile prod', note: 'the newest 100 lines in the server log buffer' },
+      { run: 'channelvault logs server ./mirth --level ERROR --grep "ADT Router"' },
+      { run: 'channelvault logs server --profile prod --follow --json', note: 'one JSON object per line until Ctrl+C' },
+    ],
+    readme: 'logs',
+  },
+  'logs connections': {
+    examples: [
+      { run: 'channelvault logs connections ./mirth --channel "ADT Router"', note: 'its connectors connecting, idling, erroring' },
+      { run: 'channelvault logs connections --profile prod --follow' },
+      { run: 'channelvault logs connections --profile prod --limit 20 --json' },
+    ],
+    readme: 'logs',
+  },
+  'logs events': {
+    examples: [
+      { run: 'channelvault logs events --profile prod --since 1h', note: 'deploys, logins and setting changes' },
+      { run: 'channelvault logs events --profile prod --outcome FAILURE --name login' },
+      { run: 'channelvault logs events ./mirth --level ERROR --limit 20 --json' },
+    ],
+    readme: 'logs',
+  },
+  'logs errors': {
+    examples: [
+      { run: 'channelvault logs errors ./mirth', note: 'every channel, the last 24 hours' },
+      { run: 'channelvault logs errors --profile prod --channel "ADT Router" --since 30m', note: 'after a deploy' },
+      { run: 'channelvault logs errors --profile prod --since 2026-12-01T08:00 --json' },
+    ],
+    readme: 'logs',
+  },
   diff: {
     examples: [
       { run: 'channelvault diff ./mirth', note: "the tree's installation picks the profile" },

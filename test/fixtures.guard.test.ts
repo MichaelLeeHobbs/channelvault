@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const dir = fileURLToPath(new URL('./fixtures', import.meta.url));
-const files = readdirSync(dir).filter((f) => /\.(xml|json)$/.test(f));
+const files = [...readdirSync(dir), ...readdirSync(path.join(dir, 'logs')).map((f) => `logs/${f}`)].filter((f) => /\.(xml|json)$/.test(f));
 
 describe.each(files)('fixture %s is synthetic', (file) => {
   const text = readFileSync(path.join(dir, file), 'utf8');

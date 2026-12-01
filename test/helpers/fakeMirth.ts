@@ -32,7 +32,7 @@ function channelsIn(config: CanonicalConfig): Obj[] {
   return (Array.isArray(raw) ? raw : raw ? [raw] : []) as Obj[];
 }
 
-export interface FakeRequest { method: string; path: string; body: string; query: Record<string, string> }
+export interface FakeRequest { method: string; path: string; body: string; query: Record<string, string>; /** Every value of a repeated parameter, which `query` collapses to the last. */ queryAll: Record<string, string[]> }
 /** `body` is sent as JSON; `raw` is sent as-is (plain text, XML). */
 export interface FakeResponse { status: number; body?: unknown; raw?: string }
 type Obj = Record<string, Json>;
@@ -69,7 +69,7 @@ export async function startFakeMirth(config: CanonicalConfig): Promise<FakeMirth
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(value));
       };
-      const request = { method: req.method ?? '', path: url.pathname, body, query: Object.fromEntries(url.searchParams) };
+      const request = { method: req.method ?? '', path: url.pathname, body, query: Object.fromEntries(url.searchParams), queryAll: Object.fromEntries([...new Set(url.searchParams.keys())].map(k => [k, url.searchParams.getAll(k)])) };
       state.requests.push(request);
       if (url.pathname === '/api/users/_login') {
         res.setHeader('Set-Cookie', 'JSESSIONID=fake; Path=/');
