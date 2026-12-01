@@ -75,6 +75,7 @@ import { configMapKeyOf, placeholderNames, placeholderUse, redactKnownSecrets, r
 import { backupEnvFile, ensureEnvIgnored, readEnvFile, updateEnvFile } from './secrets/envfile.js';
 import { findEchoes, formatEchoes, formatFindings, scanSecrets, type AllowEntry } from './secrets/detect.js';
 import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, defaultBackupDir, LEGACY_BACKUP_DIR, MANIFEST, numericVersion, originOf, originsIn, saveBackup, writePrivate } from './backup/index.js';
+import { addExamples } from './helpExamples.js';
 import { readJson } from './json.js';
 import { forbiddenXmlChars, xmlSafetyProblem } from './xml/chars.js';
 import type { ApiError, CanonicalConfig, ClientConfig, Json } from './types.js';
@@ -2433,6 +2434,8 @@ async function certificateHint(code: string): Promise<string | undefined> {
     `${presented ? `, or pass --tls-fingerprint ${presented} (or set MIRTH_TLS_FINGERPRINT)` : ', or pass --tls-fingerprint'}` +
     `${loopback ? '. For this loopback test server, --insecure turns verification off' : ''}.`;
 }
+
+addExamples(program);
 
 program.parseAsync().catch(async (err: unknown) => {
   // Commander has already printed it and set the exit code.

@@ -2,6 +2,12 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`--help` shows examples for every command** ([#43](https://github.com/MichaelLeeHobbs/channelvault/issues/43)). After the options, each command and subcommand lists two to four real invocations (the common case, a scoped one, and `--plan-only`/`--json` where the command has them), the exit codes where they mean more than success or failure (`diff`: 0 same, 1 differ, 2 error; `channel` actions and `push`: 1 when a channel didn't move or couldn't be resumed; `profile check`: 1 when a profile fails), and a link to the README section. No example shows `--pass` or `--yes`, and a test parses every example against the real commands, so an example can't name a removed flag.
+
 ## [0.3.0-rc.8] — 2026-11-30
 
 Release candidate, published under the npm `next` tag.
