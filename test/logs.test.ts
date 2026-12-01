@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf } from '../src/client/logs.js';
 import { mirthDate } from '../src/client/index.js';
-import { atLeast, eventLevels, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
+import { atLeast, eventLevels, mapLimit, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
 import { redactServerText, scrub, serverTextSecrets } from '../src/secrets/scrub.js';
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/logs/${name}`, import.meta.url), 'utf8'));
@@ -92,7 +92,7 @@ describe('options', () => {
     expect(parseSince('2d', now).toISOString()).toBe('2026-11-29T12:00:00.000Z');
     expect(parseSince('2026-12-01T08:00:00Z', now).toISOString()).toBe('2026-12-01T08:00:00.000Z');
     expect(parseSince('2026-11-30', now).getTime()).toBe(new Date(2026, 10, 30).getTime());
-    for (const bad of ['yesterday', '1w', '2026-13-45', '2027-01-01']) expect(() => parseSince(bad, now)).toThrow(expect.objectContaining({ reason: 'bad-since' }));
+    for (const bad of ['yesterday', '1w', '2026-13-45', '2027-01-01', '999999999d']) expect(() => parseSince(bad, now)).toThrow(expect.objectContaining({ reason: 'bad-since' }));
   });
 
   it('dates go to Mirth as yyyy-MM-ddTHH:mm:ss.SSS+0000, the only form 3.12 and 4.5.2 accept', () => {
@@ -134,5 +134,34 @@ describe('redacting server text', () => {
   it('redacts every string in an item, attribute names and nested connectors included', () => {
     const item = { id: 1, attributes: { 'key s3cret-v': 's3cret-v here' }, connectors: [{ processing: 'with s3cret-v' }] };
     expect(JSON.stringify(redactDeep(item, new Set(['s3cret-v'])))).not.toContain('s3cret-v');
+  });
+
+  it("never renames the output's fields or rewrites Mirth's levels and dates when an env value is a common word", () => {
+    const item = { id: 1, level: 'ERROR', date: '2026-12-01 10:00:00.000 UTC', status: 'ERROR', message: 'status ERROR in UTC', attributes: { status: 'x' } };
+    const out = redactDeep(item, new Set(['status', 'ERROR', 'UTC']));
+    expect(Object.keys(out)).toEqual(['id', 'level', 'date', 'status', 'message', 'attributes']);
+    expect(out).toMatchObject({ level: 'ERROR', date: '2026-12-01 10:00:00.000 UTC', status: 'ERROR', message: '<redacted> <redacted> in <redacted>' });
+    expect(Object.keys(out.attributes)).toEqual(['<redacted>']);
+  });
+
+  it("redacts credential-named fields in Java's Type[name=value] form, as Mirth's settings event prints them", () => {
+    const text = 'ServerSettings[smtpHost=smtp.example.org,smtpPassword=SmtpPw-Probe-77,smtpPort=,smtpUsername=u]';
+    const out = redactServerText(text, []);
+    expect(out).not.toContain('SmtpPw-Probe-77');
+    expect(out).toBe('ServerSettings[smtpHost=smtp.example.org,smtpPassword=<redacted>,smtpPort=,smtpUsername=u]');
+  });
+});
+
+describe('mapLimit', () => {
+  it('keeps input order and never runs more than the limit at once', async () => {
+    let running = 0, peak = 0;
+    const out = await mapLimit([5, 1, 4, 2, 3, 0, 6], 3, async (n) => {
+      peak = Math.max(peak, ++running);
+      await new Promise(r => setTimeout(r, n));
+      running--;
+      return n * 10;
+    });
+    expect(out).toEqual([50, 10, 40, 20, 30, 0, 60]);
+    expect(peak).toBe(3);
   });
 });

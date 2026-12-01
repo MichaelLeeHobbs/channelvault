@@ -115,6 +115,45 @@ describe('logs server', () => {
     if (process.platform !== 'win32') expect(result.status, result.stderr).toBe(0);
   }, 30_000);
 
+  it('--follow notices the buffer starting again at id 1 after a Mirth restart, instead of dropping lines silently', async () => {
+    let restarted = false;
+    on('/extensions/serverlog', (r) => {
+      if (!restarted) {
+        if (r.query.lastLogId !== undefined) restarted = true;
+        return r.query.lastLogId === undefined ? serverLog([{ id: 41, message: 'before' }, { id: 42, message: 'before 2' }]) : serverLog([]);
+      }
+      const after = [{ id: 1, message: 'after restart' }, { id: 2, message: 'after 2' }];
+      return serverLog(after.filter(i => i.id > Number(r.query.lastLogId ?? 0)));
+    });
+    const cli = startCli(['logs', 'server', '--follow', '--interval', '2', '--no-https'], env);
+    await cli.waitFor('after 2');
+    cli.child.kill('SIGINT');
+    const result = await cli.finished;
+    expect(result.stderr).toContain('note: the server log started again');
+    expect(result.stdout).toContain('after restart');
+  }, 30_000);
+
+  it('--level filters on the real level even when an env value is a level name', async () => {
+    const envFile = path.join(dir, 'odd.env');
+    await writeFile(envFile, 'LOG_LEVEL=ERROR\n');
+    on('/extensions/serverlog', () => serverLog([{ id: 1, level: 'INFO', message: 'chatter' }, { id: 2, level: 'ERROR', message: 'bad' }]));
+    const r = await run('logs', 'server', '--dotenv', envFile, '--level', 'ERROR', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect((JSON.parse(r.stdout) as { items: Array<{ id: number; level: string }> }).items).toEqual([expect.objectContaining({ id: 2, level: 'ERROR' })]);
+  });
+
+  it('with a tree, also redacts placeholder values that come from the environment, as in CI', async () => {
+    const tree = path.join(dir, 'tree');
+    mirth.config.configurationMap = { entry: [{ string: 'db.password', 'com.mirth.connect.util.ConfigurationProperty': { value: 'ci-only-secret-9', comment: '' } }] } as never;
+    expect((await run('pull', tree)).status).toBe(0);
+    const placeholderEnv = readFileSync(path.join(tree, '.env'), 'utf8').split('\n')[0]!.split('=')[0]!;
+    await writeFile(path.join(tree, '.env'), '');
+    on('/extensions/serverlog', () => serverLog([{ id: 1, level: 'ERROR', message: 'login failed with ci-only-secret-9' }]));
+    const r = await runCli(['logs', 'server', tree, '--no-https'], { ...env, [placeholderEnv]: 'ci-only-secret-9' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('login failed with <redacted>');
+  });
+
   it('a missing or disabled Server Log extension is [log-unavailable], not a raw 404', async () => {
     const r = await run('logs', 'server');
     expect(r.status).toBe(1);
@@ -147,6 +186,27 @@ describe('logs connections', () => {
     expect(r.status).toBe(1);
   });
 
+  it('--follow with --channel prints only that channel\'s new items, redacted', async () => {
+    const item = (logId: number, channelId: string, channelName: string, information: string | null) =>
+      ({ logId, channelId, metadataId: 0, dateAdded: `2026-12-01 10:00:0${logId}.000`, channelName, connectorType: 'Source: TCP Listener', eventState: 'Idle', information });
+    on('/extensions/dashboardstatus/connectionLogs/c1', () => ({ status: 200, body: { 'linked-list': { x: item(1, 'c1', 'ADT Router', null) } } }));
+    on('/extensions/dashboardstatus/connectionLogs', (r) => ({ status: 200, body: { 'linked-list': Number(r.query.lastLogId) >= 1
+      ? { x: [item(3, 'c1', 'ADT Router', `auth ${PASSWORD} failed`), item(2, 'c2', 'Lab Feed', 'other channel')] }
+      : null } }));
+    const cli = startCli(['logs', 'connections', '--channel', 'ADT Router', '--follow', '--interval', '2', '--no-https'], env);
+    await cli.waitFor('failed');
+    cli.child.kill('SIGINT');
+    const result = await cli.finished;
+    expect(result.stdout).toContain('auth <redacted> failed');
+    expect(result.stdout).not.toContain(PASSWORD);
+    expect(result.stdout).not.toContain('Lab Feed');
+  }, 30_000);
+
+  it('a missing Dashboard Connector Status Monitor extension is [log-unavailable]', async () => {
+    const r = await run('logs', 'connections');
+    expect(r.stderr).toMatch(/\[log-unavailable\] connection logs are unavailable: the Dashboard Connector Status Monitor extension/);
+  });
+
   it('every channel by default, as text', async () => {
     on('/extensions/dashboardstatus/connectionLogs', () => ({ status: 200, body: fixture('connectionlogs.4.5.2.json') }));
     const r = await run('logs', 'connections');
@@ -175,6 +235,17 @@ describe('logs events', () => {
     expect((await run('logs', 'events', '--level', 'INFO')).status).toBe(0);
     expect((await run('logs', 'events')).status).toBe(0);
     expect(mirth.requests.filter(q => q.path === '/api/events').map(q => q.queryAll.level)).toEqual([undefined, undefined]);
+  });
+
+  it("redacts credentials in event attributes, such as the SMTP password Mirth's settings event prints", async () => {
+    on('/events', () => ({ status: 200, body: { list: { event: {
+      id: 9, eventTime: { time: 1796140806798, timezone: 'Etc/UTC' }, level: 'INFORMATION', name: 'Update server settings', outcome: 'SUCCESS', userId: 1, ipAddress: '192.0.2.10',
+      attributes: { entry: { string: ['settings', 'ServerSettings[smtpHost=smtp.example.org,smtpPassword=SmtpPw-Probe-77,smtpUsername=u]\n'] } },
+    } } } }));
+    const r = await run('logs', 'events', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('SmtpPw-Probe-77');
+    expect((JSON.parse(r.stdout) as { items: Array<{ attributes: Record<string, string> }> }).items[0]!.attributes.settings).toContain('smtpPassword=<redacted>');
   });
 
   it('refuses a --since it cannot read', async () => {
@@ -208,6 +279,25 @@ describe('logs errors', () => {
     const asked = mirth.requests.find(q => q.path === '/api/channels/c1/messages')!;
     expect(asked.query).toMatchObject({ status: 'ERROR', includeContent: 'true', limit: '2' });
     expect(asked.query.startDate).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+0000$/);
+  });
+
+  it('reads errored messages in pages of 50 and redacts their error text', async () => {
+    handlers.unshift(r => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 120 } } : undefined));
+    handlers.unshift(r => {
+      if (r.path !== '/api/channels/c1/messages') return undefined;
+      const offset = Number(r.query.offset), limit = Number(r.query.limit);
+      const message = Array.from({ length: limit }, (_, i) => ({ messageId: 1000 - offset - i, connectorMessages: { entry: { int: 0, connectorMessage: {
+        metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: `failed with ${PASSWORD}` } } } } }));
+      return { status: 200, body: { list: { message } } };
+    });
+    const r = await run('logs', 'errors', '--channel', 'ADT Router', '--limit', '120', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain(PASSWORD);
+    const pages = mirth.requests.filter(q => q.path === '/api/channels/c1/messages').map(q => [q.query.offset, q.query.limit]);
+    expect(pages).toEqual([['0', '50'], ['50', '50'], ['100', '20']]);
+    const ids = (JSON.parse(r.stdout) as { channels: Array<{ messages: Array<{ messageId: number }> }> }).channels[0]!.messages.map(m => m.messageId);
+    expect(ids).toHaveLength(120);
+    expect(new Set(ids).size).toBe(120);
   });
 
   it('as text, names the channel, the count and each connector\'s error', async () => {

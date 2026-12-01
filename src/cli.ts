@@ -26,9 +26,9 @@ import { Command, CommanderError, Option } from 'commander';
 import { createExplodeEngine } from './explode/index.js';
 import { XmlConfigAdapter } from './xml/index.js';
 import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type MirthClientExt } from './client/index.js';
-import type { ServerLogItem } from './client/logs.js';
+import type { ErroredMessage, ServerLogItem } from './client/logs.js';
 import {
-  atLeast, DEFAULT_ERRORS_SINCE, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
+  atLeast, COUNT_CONCURRENCY, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, mapLimit, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
   matchesGrep, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
 } from './logs.js';
 import { connectionJson, describeConnection, profileOwning, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
@@ -1951,7 +1951,6 @@ async function withLogSession(dir: string | undefined, flags: LogFlags, fn: (ses
   }, { ...(envFile ? { envFile } : {}), quiet: flags.json });
 }
 
-/** `--follow`: one JSON object per line, or the text form. */
 function printLogLine(flags: LogFlags, kind: string, item: object, text: string): void {
   process.stdout.write(flags.json && flags.follow ? `${JSON.stringify({ kind, ...item })}\n` : `${text}\n`);
 }
@@ -1984,6 +1983,18 @@ async function followLoop(intervalS: number, poll: () => Promise<void>): Promise
   }
 }
 
+/**
+ * The last id to follow from after a poll found nothing new. Both buffers are
+ * in memory and their ids start again at 1 when Mirth restarts; without this,
+ * every line until the ids pass the old ones would be dropped silently.
+ */
+async function idAfterQuietPoll(newest: () => Promise<number | undefined>, last: number, what: string): Promise<number> {
+  const top = await newest();
+  if (last === 0 || (top !== undefined && top >= last)) return last;
+  process.stderr.write(`note: the ${what} started again (Mirth restarted?); following it from the start\n`);
+  return 0;
+}
+
 function assertIntervalNeedsFollow(flags: LogFlags): void {
   if (flags.interval !== undefined && !flags.follow) fail('--interval needs --follow', 'flag-conflict');
 }
@@ -1995,7 +2006,8 @@ async function logsServer(dir: string | undefined, flags: LogFlags): Promise<voi
   const filtered = Boolean(flags.level || flags.grep);
   await withLogSession(dir, flags, async ({ client, header, redact }) => {
     // Filtering happens here, not on the server, so read the whole window and keep the newest matches.
-    const keep = (items: ServerLogItem[]) => redact(items).filter(i => atLeast(i.level, flags.level) && matchesGrep(i, flags.grep));
+    // --grep sees only redacted text, so a match can't confirm a redacted value.
+    const keep = (items: ServerLogItem[]) => redact(items.filter(i => atLeast(i.level, flags.level))).filter(i => matchesGrep(i, flags.grep));
     const fetched = await client.getServerLogs(filtered ? MAX_LIMIT : limit);
     const items = keep(fetched).slice(-limit);
     if (flags.json && !flags.follow) {
@@ -2007,6 +2019,10 @@ async function logsServer(dir: string | undefined, flags: LogFlags): Promise<voi
     let last = fetched.at(-1)?.id ?? 0;
     await followLoop(interval, async () => {
       const fresh = (await client.getServerLogs(MAX_LIMIT, last)).filter(i => i.id > last);
+      if (fresh.length === 0) {
+        last = await idAfterQuietPoll(async () => (await client.getServerLogs(1)).at(-1)?.id, last, 'server log');
+        return;
+      }
       if (fresh.length === MAX_LIMIT && fresh[0]!.id > last + 1) process.stderr.write(`warning: more than ${MAX_LIMIT} lines arrived between polls; ${fresh[0]!.id - last - 1} were skipped\n`);
       for (const item of keep(fresh)) printLogLine(flags, 'server', item, formatServerItem(item));
       last = fresh.at(-1)?.id ?? last;
@@ -2035,6 +2051,10 @@ async function logsConnections(dir: string | undefined, flags: LogFlags): Promis
     if (last === 0) last = (await client.getConnectionLogs(1)).at(-1)?.id ?? 0;
     await followLoop(interval, async () => {
       const fresh = (await client.getConnectionLogs(MAX_LIMIT, { lastLogId: last })).filter(i => i.id > last);
+      if (fresh.length === 0) {
+        last = await idAfterQuietPoll(async () => (await client.getConnectionLogs(1)).at(-1)?.id, last, 'connection log');
+        return;
+      }
       for (const item of redact(fresh.filter(i => !wanted || wanted.has(i.channelId)))) printLogLine(flags, 'connections', item, formatConnectionItem(item));
       last = fresh.at(-1)?.id ?? last;
     });
@@ -2065,16 +2085,30 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
     const selected = flags.channel?.length
       ? await channelsOnServer(client, flags.channel, idsAndNames)
       : [...idsAndNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-    const counted = await Promise.all(selected.map(async c => ({ ...c, errored: await client.countErroredMessages(c.id, since) })));
+    const counted = await mapLimit(selected, COUNT_CONCURRENCY, async c => ({ ...c, errored: await client.countErroredMessages(c.id, since) }));
     const neverDeployed = counted.filter(c => c.errored === null).map(c => c.name);
     let left = limit;
     const channels: ChannelErrors[] = [];
     for (const c of counted) {
       if (!c.errored) continue;
-      const take = Math.min(left, c.errored);
-      const messages = take > 0 ? redact(await client.getErroredMessages(c.id, take, since)) : [];
+      const messages: ErroredMessage[] = [];
+      const seen = new Set<number>();
+      // Each message arrives with its whole content (see getErroredMessages),
+      // so read small pages and keep only the error text of each.
+      const want = Math.min(left, c.errored);
+      for (let offset = 0; messages.length < want;) {
+        const page = await client.getErroredMessages(c.id, Math.min(ERRORS_PAGE, want - messages.length), since, offset);
+        offset += page.length;
+        // A message erroring mid-read shifts the pages; skip the repeat.
+        const added = page.filter(m => !seen.has(m.messageId));
+        for (const m of added) seen.add(m.messageId);
+        messages.push(...added);
+        // The count can exceed what is readable (pruned messages); stop at a page with nothing new.
+        if (added.length === 0) break;
+      }
+      messages.sort((a, b) => a.messageId - b.messageId);
       left -= messages.length;
-      channels.push({ id: c.id, name: c.name, errored: c.errored, messages });
+      channels.push({ id: c.id, name: c.name, errored: c.errored, messages: redact(messages) });
     }
     if (flags.json) {
       writeJson({ kind: 'errors', ...header, since: since.toISOString(), checked: selected.length, neverDeployed, channels });

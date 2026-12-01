@@ -1,4 +1,5 @@
 import { redactSecretsInText } from './detect.js';
+import { isSecretKey } from './index.js';
 
 /**
  * `text` with every value in `secrets` replaced, longest first. Error bodies
@@ -32,10 +33,14 @@ export function serverTextSecrets(password: string | undefined, env: Readonly<Re
 
 /**
  * Known values first, then the credential format rules (URL credentials, keys,
- * tokens). Every configuration-map value is redacted too: Mirth's audit event
- * for a configuration restore lists the whole map as
- * `ConfigurationProperty[value=…, comment=…]` (seen on 4.5.2).
+ * tokens). Mirth's audit events print objects in Java's `Type[name=value,…]`
+ * form, plain text included (seen on 4.5.2): the settings event has
+ * `smtpPassword=…`, and the configuration-restore event lists the whole
+ * configuration map as `ConfigurationProperty[value=…, comment=…]`. So
+ * credential-named fields and every configuration-map value are redacted.
  */
 export function redactServerText(text: string, secrets: Iterable<string>): string {
-  return redactSecretsInText(scrub(text, secrets)).replace(/(ConfigurationProperty\[value=)[\s\S]*?(, comment=)/g, '$1<redacted>$2');
+  return redactSecretsInText(scrub(text, secrets))
+    .replace(/(ConfigurationProperty\[value=)[\s\S]*?(, comment=)/g, '$1<redacted>$2')
+    .replace(/([\w.-]+)=([^,\]\r\n]+)/g, (whole, name: string) => (isSecretKey(name) ? `${name}=<redacted>` : whole));
 }

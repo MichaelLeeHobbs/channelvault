@@ -9,6 +9,10 @@ export const DEFAULT_INTERVAL_S = 5;
 /** Polling faster than this only loads the server; the buffers it reads hold minutes of history. */
 export const MIN_INTERVAL_S = 2;
 export const DEFAULT_ERRORS_SINCE = '24h';
+/** One count request per channel; a production server can have hundreds. */
+export const COUNT_CONCURRENCY = 6;
+/** Errored messages arrive with their whole content, which can be megabytes each. */
+export const ERRORS_PAGE = 50;
 
 export const LEVELS = ['ERROR', 'WARN', 'INFO'] as const;
 export type Level = (typeof LEVELS)[number];
@@ -33,10 +37,11 @@ const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 
 /** `30m`, `1h`, `2d`, or an ISO 8601 date or date-time (local time when it has no zone). */
 export function parseSince(text: string, now: Date = new Date()): Date {
   const relative = /^(\d+)([smhd])$/.exec(text);
-  if (relative) return new Date(now.getTime() - Number(relative[1]) * UNIT_MS[relative[2]!]!);
   // A bare date would parse as UTC midnight but a date-time as local time; make both local.
   const iso = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00` : text;
-  const date = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(iso) ? new Date(iso) : new Date(NaN);
+  const date = relative
+    ? new Date(now.getTime() - Number(relative[1]) * UNIT_MS[relative[2]!]!)
+    : /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(iso) ? new Date(iso) : new Date(NaN);
   if (Number.isNaN(date.getTime())) throw new ReasonError(`--since must be a duration such as 30m, 1h or 2d, or an ISO 8601 date-time, not ${text}`, 'bad-since');
   if (date.getTime() > now.getTime()) throw new ReasonError(`--since ${text} is in the future`, 'bad-since');
   return date;
@@ -65,14 +70,41 @@ export function matchesGrep(item: ServerLogItem, grep: string | undefined): bool
   return [item.message, item.category, item.throwable ?? ''].some((text) => text.toLowerCase().includes(needle));
 }
 
-/** Every string in `value`, nested ones included, through the server-text redaction. */
-export function redactDeep<T>(value: T, secrets: ReadonlySet<string>): T {
+/**
+ * Fields whose values are Mirth's own vocabulary or timestamps, never text a
+ * secret can reach; a common env value such as `ERROR` or `UTC` must not
+ * rewrite them.
+ */
+const FIXED_FIELDS = new Set(['level', 'outcome', 'status', 'date', 'receivedDate', 'channelId']);
+
+/**
+ * Object keys are the output's schema and stay as they are, except under
+ * `attributes`, whose names come from the server.
+ */
+export function redactDeep<T>(value: T, secrets: ReadonlySet<string>, redactKeys = false): T {
   if (typeof value === 'string') return redactServerText(value, secrets) as T;
   if (Array.isArray(value)) return value.map((v: unknown) => redactDeep(v, secrets)) as T;
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactServerText(k, secrets), redactDeep(v, secrets)])) as T;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [
+      redactKeys ? redactServerText(k, secrets) : k,
+      !redactKeys && FIXED_FIELDS.has(k) ? v : redactDeep(v, secrets, !redactKeys && k === 'attributes'),
+    ])) as T;
   }
   return value;
+}
+
+/** `fn` over `items` with at most `limit` running at once, results in input order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 const indent = (text: string, by = '    '): string => text.replace(/\r?\n$/, '').split(/\r?\n/).map((line) => `${by}${line}`).join('\n');
@@ -99,7 +131,6 @@ export function formatEvent(event: EventItem): string {
 export interface ChannelErrors {
   id: string;
   name: string;
-  /** Errored messages in the window. */
   errored: number;
   messages: ErroredMessage[];
 }

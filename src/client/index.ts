@@ -176,12 +176,11 @@ export interface MirthClientExt extends MirthClient {
   getServerLogs(fetchSize: number, lastLogId?: number): Promise<ServerLogItem[]>;
   /** Connector state changes, in memory; with `lastLogId` Mirth returns every newer item and ignores `fetchSize`. */
   getConnectionLogs(fetchSize: number, opts?: { lastLogId?: number; channelId?: string }): Promise<ConnectionLogItem[]>;
-  /** The newest `limit` audit events matching the filter. */
   getEvents(filter: EventFilter): Promise<EventItem[]>;
   /** Messages with an errored connector since `since`; null when the channel has never been deployed, so it has no message store. */
   countErroredMessages(channelId: string, since?: Date): Promise<number | null>;
   /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
-  getErroredMessages(channelId: string, limit: number, since?: Date): Promise<ErroredMessage[]>;
+  getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number): Promise<ErroredMessage[]>;
 }
 
 export interface EventFilter {
@@ -529,11 +528,11 @@ class MirthClientImpl implements MirthClientExt {
     return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
   }
 
-  async getErroredMessages(channelId: string, limit: number, since?: Date): Promise<ErroredMessage[]> {
+  async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0): Promise<ErroredMessage[]> {
     // Without includeContent the error text is left out too (verified on
     // 4.5.2), so content comes over the wire and erroredMessagesOf drops it.
     const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
-      query: { status: 'ERROR', limit, includeContent: true, startDate: since ? mirthDate(since) : undefined },
+      query: { status: 'ERROR', limit, offset, includeContent: true, startDate: since ? mirthDate(since) : undefined },
       headers: { Accept: 'application/json' },
     });
     return erroredMessagesOf(await this.readJson(response, 'messages'));
