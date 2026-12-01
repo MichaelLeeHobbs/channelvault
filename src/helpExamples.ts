@@ -24,8 +24,8 @@ const CHANNEL_NOTE: Record<StateAction, string> = {
 };
 
 const CHANNEL_EXIT: CommandHelp['exitCodes'] = [
-  [0, 'every channel reached its target state or was skipped; --plan-only, even when wouldStop lists reasons'],
-  [1, 'an error, or a channel did not move (states are read back afterwards)'],
+  [0, 'done, or every channel skipped; --plan-only, even with wouldStop reasons'],
+  [1, 'an error, a channel that did not move, or states that could not be read back'],
 ];
 
 const channelActions = Object.fromEntries(STATE_ACTIONS.map((action): [string, CommandHelp] => [`channel ${action}`, {
@@ -46,7 +46,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
       { run: 'channelvault diff ./mirth', note: 'tree vs live server' },
       { run: 'channelvault push ./mirth --profile prod --plan-only', note: 'what a push would change; changes nothing' },
     ],
-    exitCodes: [[0, 'success'], [1, 'an error (diff: the tree differs; see `channelvault diff --help`)']],
+    exitCodes: [[0, 'success'], [1, 'an error; for diff, the tree differs'], [2, 'diff only: an error; see `channelvault diff --help`']],
     readme: 'commands',
   },
   explode: {
@@ -90,7 +90,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
       { run: 'channelvault push ./mirth --plan-only --json' },
     ],
     exitCodes: [
-      [0, 'pushed, or nothing to push; --plan-only, even when wouldStop lists reasons'],
+      [0, 'pushed, or nothing to push; --plan-only, even with wouldStop reasons'],
       [1, 'an error or a refusal, a failed redeploy, or a --pause channel that could not be resumed'],
     ],
     readme: 'pushing',
@@ -156,7 +156,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
   'profile add': {
     examples: [
       { run: 'channelvault profile add prod --host mirth-prod.internal --port 8443 --user deploy --dotenv ~/secrets/mirth-prod.env', note: 'asks you to confirm the certificate, then for the password' },
-      { run: 'channelvault profile add prod --host mirth-prod.internal --port 8443 --user deploy --tls-fingerprint <sha256>', note: 'a fingerprint from the administrator' },
+      { run: 'channelvault profile add prod --host mirth-prod.internal --port 8443 --user deploy --tls-fingerprint "$FINGERPRINT"', note: 'the SHA-256 fingerprint the administrator gave you' },
       { run: 'channelvault profile add local --host localhost --port 8443 --user admin --insecure', note: 'loopback hosts only' },
     ],
     readme: 'connection-profiles',
@@ -186,7 +186,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
       { run: 'channelvault profile check', note: 'every profile' },
       { run: 'channelvault profile check prod --json' },
     ],
-    exitCodes: [[0, 'every profile checked logs in, with the right certificate and installation'], [1, 'any profile fails']],
+    exitCodes: [[0, 'every profile checked passes'], [1, 'any profile fails to log in or verify']],
     readme: 'connection-profiles',
   },
   'profile repin': {
@@ -207,14 +207,13 @@ export function formatHelp(help: CommandHelp): string {
   return [
     '',
     'Examples:',
-    ...help.examples.flatMap(e => [...(e.note ? [`  # ${e.note}`] : []), `  ${e.run}`]),
+    ...help.examples.flatMap((e, i) => [...(i > 0 ? [''] : []), ...(e.note ? [`  # ${e.note}`] : []), `  ${e.run}`]),
     ...(help.exitCodes ? ['', 'Exit codes:', ...help.exitCodes.map(([code, meaning]) => `  ${code}  ${meaning}`)] : []),
     '',
     `More: ${README}${help.readme}`,
   ].join('\n');
 }
 
-/** Adds each command's examples after its options in `--help`. */
 export function addExamples(cmd: Command): void {
   const help = COMMAND_HELP[commandPath(cmd)];
   if (help) cmd.addHelpText('after', formatHelp(help));

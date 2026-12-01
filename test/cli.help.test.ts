@@ -5,7 +5,6 @@ import { commandPath, COMMAND_HELP } from '../src/helpExamples.js';
 
 let program: Command;
 
-/** Every command below and including `cmd`. */
 function allCommands(cmd: Command): Command[] {
   return [cmd, ...cmd.commands.flatMap(allCommands)];
 }
@@ -15,8 +14,8 @@ function argv(run: string): string[] {
   return run.match(/"[^"]*"|\S+/g)!.map(word => word.startsWith('"') ? word.slice(1, -1) : word);
 }
 
-/** Resolves the command an example runs and checks its options and arguments without running its action. */
-function parseExample(run: string): void {
+/** Checks an example's command, options and arguments without running its action; returns the command's path. */
+function parseExample(run: string): string {
   const [bin, ...words] = argv(run);
   expect(bin).toBe('channelvault');
   let cmd = program;
@@ -27,12 +26,16 @@ function parseExample(run: string): void {
   if (cmd.commands.length > 0) throw new Error(`unknown command after "${commandPath(cmd)}": ${words[0] ?? '(none)'}`);
   const { operands, unknown } = cmd.parseOptions(words);
   if (unknown.length > 0) throw new Error(`unknown option for ${commandPath(cmd)}: ${unknown.join(' ')}`);
+  // parseOptions skips commander's required-option check, which runs only before an action.
+  const missing = cmd.options.filter(o => o.mandatory && !words.some(w => w === o.long || w.startsWith(`${o.long}=`)));
+  if (missing.length > 0) throw new Error(`${commandPath(cmd)} needs ${missing.map(o => o.long).join(', ')}`);
   const args = cmd.registeredArguments;
   const required = args.filter(a => a.required).length;
   const variadic = args.some(a => a.variadic);
   if (operands.length < required || (!variadic && operands.length > args.length)) {
     throw new Error(`${commandPath(cmd)} takes ${required}${variadic ? '+' : `-${args.length}`} arguments, not ${operands.length}: ${operands.join(' ')}`);
   }
+  return commandPath(cmd);
 }
 
 const examples = Object.entries(COMMAND_HELP).flatMap(([key, help]) => help.examples.map(e => ({ key, run: e.run })));
@@ -58,8 +61,11 @@ describe('--help examples', () => {
     expect(Object.keys(COMMAND_HELP).sort()).toEqual(paths);
   });
 
-  it.each(examples)('$key: "$run" parses against the real program, so it cannot name a removed flag or command', ({ run }) => {
-    expect(() => parseExample(run)).not.toThrow();
+  it.each(examples)('$key: "$run" parses against the real program, so it cannot name a removed flag or command', ({ key, run }) => {
+    const path = parseExample(run);
+    const owner = allCommands(program).find(c => commandPath(c) === key)!;
+    if (owner.commands.length === 0) expect(path).toBe(key);
+    else expect(`${path} `.startsWith(key ? `${key} ` : '')).toBe(true);
   });
 
   it.each(examples)('$key: "$run" never shows --pass or --yes, since examples get copied into scripts', ({ run }) => {
@@ -67,10 +73,15 @@ describe('--help examples', () => {
     expect(forbidden).toEqual([]);
   });
 
-  it('the checker rejects an unknown option, an unknown subcommand and a missing argument', () => {
+  it.each(examples)('$key: "$run" has no unquoted <, > or |, which a shell would treat as a redirect or pipe when pasted', ({ run }) => {
+    expect(run.replace(/"[^"]*"/g, '')).not.toMatch(/[<>|]/);
+  });
+
+  it('the checker rejects an unknown option, an unknown subcommand, a missing argument and a missing required option', () => {
     expect(() => parseExample('channelvault push ./mirth --no-such-flag')).toThrow(/unknown option/);
     expect(() => parseExample('channelvault profile rename prod')).toThrow(/unknown command/);
     expect(() => parseExample('channelvault diff')).toThrow(/arguments/);
+    expect(() => parseExample('channelvault profile add prod --port 8443 --user deploy')).toThrow(/needs --host/);
   });
 
   it('push --help prints its examples, exit codes and README section after the options', () => {
