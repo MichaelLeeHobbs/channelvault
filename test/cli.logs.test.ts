@@ -154,6 +154,28 @@ describe('logs server', () => {
     expect(r.stdout).toContain('login failed with <redacted>');
   });
 
+  it('redacts the env file\'s value even when the environment overrides it, since old lines quote the old value', async () => {
+    const tree = path.join(dir, 'tree');
+    mirth.config.configurationMap = { entry: [{ string: 'db.password', 'com.mirth.connect.util.ConfigurationProperty': { value: 'old-file-secret', comment: '' } }] } as never;
+    expect((await run('pull', tree)).status).toBe(0);
+    const name = readFileSync(path.join(tree, '.env'), 'utf8').split('\n')[0]!.split('=')[0]!;
+    on('/extensions/serverlog', () => serverLog([{ id: 1, level: 'ERROR', message: 'old-file-secret then new-env-secret' }]));
+    const r = await runCli(['logs', 'server', tree, '--no-https'], { ...env, [name]: 'new-env-secret' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('<redacted> then <redacted>');
+  });
+
+  it('a short password is redacted from the connection banner and the JSON header too', async () => {
+    on('/extensions/serverlog', () => serverLog([]));
+    const shortEnv = { ...env, MIRTH_USER: 'admin', MIRTH_PASS: 'admin' };
+    const text = await runCli(['logs', 'server', '--no-https'], shortEnv);
+    expect(text.status, text.stderr).toBe(0);
+    expect(text.stderr).toMatch(/^connection: /);
+    expect(text.stderr).not.toContain('admin');
+    const json = await runCli(['logs', 'server', '--json', '--no-https'], shortEnv);
+    expect(json.stdout).not.toContain('admin');
+  });
+
   it('a missing or disabled Server Log extension is [log-unavailable], not a raw 404', async () => {
     const r = await run('logs', 'server');
     expect(r.status).toBe(1);
@@ -298,6 +320,21 @@ describe('logs errors', () => {
     const ids = (JSON.parse(r.stdout) as { channels: Array<{ messages: Array<{ messageId: number }> }> }).channels[0]!.messages.map(m => m.messageId);
     expect(ids).toHaveLength(120);
     expect(new Set(ids).size).toBe(120);
+  });
+
+  it('redacts channel names wherever they are printed: --channel echoes, errored and never-deployed channels', async () => {
+    const envFile = path.join(dir, 'names.env');
+    await writeFile(envFile, 'SECRET_WORD=Router\nOTHER=Deployed\n');
+    const errors = await run('logs', 'errors', '--dotenv', envFile, '--json');
+    expect(errors.status, errors.stderr).toBe(0);
+    const doc = JSON.parse(errors.stdout) as { channels: Array<{ name: string }>; neverDeployed: string[] };
+    expect(doc.channels.map(c => c.name)).toEqual(['ADT <redacted>']);
+    expect(doc.neverDeployed).toEqual(['Never <redacted>']);
+    const text = await run('logs', 'errors', '--dotenv', envFile);
+    expect(text.stdout + text.stderr).not.toMatch(/Router|Deployed/);
+    on('/extensions/dashboardstatus/connectionLogs/c1', () => ({ status: 200, body: { 'linked-list': null } }));
+    const conns = await run('logs', 'connections', '--channel', 'ADT Router', '--dotenv', envFile, '--json');
+    expect((JSON.parse(conns.stdout) as { channels: Array<{ name: string }> }).channels).toEqual([{ id: 'c1', name: 'ADT <redacted>' }]);
   });
 
   it('as text, names the channel, the count and each connector\'s error', async () => {

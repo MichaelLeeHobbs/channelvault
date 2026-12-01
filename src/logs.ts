@@ -8,6 +8,8 @@ export const MAX_LIMIT = 1000;
 export const DEFAULT_INTERVAL_S = 5;
 /** Polling faster than this only loads the server; the buffers it reads hold minutes of history. */
 export const MIN_INTERVAL_S = 2;
+/** Node clamps a timer over 2^31-1 ms to 1 ms, which would poll flat out; an hour is far below that. */
+export const MAX_INTERVAL_S = 3600;
 export const DEFAULT_ERRORS_SINCE = '24h';
 /** One count request per channel; a production server can have hundreds. */
 export const COUNT_CONCURRENCY = 6;
@@ -28,7 +30,9 @@ export function parseLimit(text: string | undefined): number {
 export function parseInterval(text: string | undefined): number {
   if (text === undefined) return DEFAULT_INTERVAL_S;
   const n = Number(text);
-  if (!/^\d+(\.\d+)?$/.test(text) || n < MIN_INTERVAL_S) throw new ReasonError(`--interval must be a number of seconds, at least ${MIN_INTERVAL_S}, not ${text}`, 'bad-interval');
+  if (!/^\d+(\.\d+)?$/.test(text) || n < MIN_INTERVAL_S || n > MAX_INTERVAL_S) {
+    throw new ReasonError(`--interval must be a number of seconds from ${MIN_INTERVAL_S} to ${MAX_INTERVAL_S}, not ${text}`, 'bad-interval');
+  }
   return n;
 }
 

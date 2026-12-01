@@ -29,7 +29,7 @@ import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type Mir
 import type { ErroredMessage, ServerLogItem } from './client/logs.js';
 import {
   atLeast, COUNT_CONCURRENCY, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, mapLimit, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
-  matchesGrep, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
+  matchesGrep, MAX_INTERVAL_S, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
 } from './logs.js';
 import { connectionJson, describeConnection, profileOwning, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
 import {
@@ -1933,22 +1933,28 @@ async function withLogSession(dir: string | undefined, flags: LogFlags, fn: (ses
   if (root) assertTree(root);
   const conn = await selectConnection(root, flags);
   const envFile = root ? await envFileFor(root, flags, conn) : flags.dotenv ? path.resolve(flags.dotenv) : conn.dotenv;
-  const env: Record<string, string | undefined> = envFile ? await readEnvFile(envFile) : {};
+  const fileEnv = envFile ? await readEnvFile(envFile) : {};
+  // Both the file's value and an environment override of it: old log lines can quote either.
+  const values = Object.values(fileEnv);
   if (root) {
     const overlaid = await loadEnv(envFile!);
-    for (const name of placeholderNames(await engine.implode({ root }))) env[name] = overlaid[name];
+    for (const name of placeholderNames(await engine.implode({ root }))) values.push(overlaid[name] ?? '');
   }
-  const secrets = serverTextSecrets(conn.password, env);
+  const secrets = serverTextSecrets(conn.password, Object.fromEntries(values.map((v, i) => [String(i), v])));
+  // Errors and warnings printed outside the log items go through scrubKnown.
+  for (const value of values) rememberSecret(value);
+  const redact = <T>(value: T): T => redactDeep(value, secrets);
   const treeServerId = root ? (await readMeta(root))?.serverId : undefined;
   await withClient(conn, async (client, serverId) => {
     assertTreeInstallation(treeServerId, serverId, conn);
+    if (!flags.json) process.stderr.write(`${redact(describeConnection(conn, serverId, envFile))}\n`);
     await fn({
       client,
       serverId,
-      header: { target: targetOf(conn), serverId, connection: connectionJson(conn, serverId, envFile) },
-      redact: (value) => redactDeep(value, secrets),
+      header: redact({ target: targetOf(conn), serverId, connection: connectionJson(conn, serverId, envFile) }),
+      redact,
     });
-  }, { ...(envFile ? { envFile } : {}), quiet: flags.json });
+  }, { quiet: true });
 }
 
 function printLogLine(flags: LogFlags, kind: string, item: object, text: string): void {
@@ -1957,24 +1963,29 @@ function printLogLine(flags: LogFlags, kind: string, item: object, text: string)
 
 /**
  * Poll every `interval` seconds until Ctrl+C. A failed poll is reported and
- * retried, so a brief outage doesn't end the tail; five in a row do.
+ * retried, so a brief outage doesn't end the tail; five in a row do. Ctrl+C
+ * during a poll a stalled server never answers ends the loop at once; a
+ * second Ctrl+C gets Node's default exit, since the handlers are `once`.
  */
-async function followLoop(intervalS: number, poll: () => Promise<void>): Promise<void> {
+async function followLoop(intervalS: number, poll: () => Promise<void>, redact: (text: string) => string): Promise<void> {
   const stop = new AbortController();
   const onSignal = () => stop.abort();
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  const stopped = new Promise<'stopped'>((resolve) => stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
   let failures = 0;
   try {
     while (!stop.signal.aborted) {
       await delay(intervalS * 1000, undefined, { signal: stop.signal }).catch(() => undefined);
       if (stop.signal.aborted) break;
       try {
-        await poll();
+        const polled = poll();
+        polled.catch(() => undefined);
+        if (await Promise.race([polled, stopped]) === 'stopped') break;
         failures = 0;
       } catch (err) {
         if (err instanceof ReasonError || ++failures >= 5) throw err;
-        process.stderr.write(`warning: poll failed, retrying: ${errorText(err)}\n`);
+        process.stderr.write(`warning: poll failed, retrying: ${redact(errorText(err))}\n`);
       }
     }
   } finally {
@@ -2026,7 +2037,7 @@ async function logsServer(dir: string | undefined, flags: LogFlags): Promise<voi
       if (fresh.length === MAX_LIMIT && fresh[0]!.id > last + 1) process.stderr.write(`warning: more than ${MAX_LIMIT} lines arrived between polls; ${fresh[0]!.id - last - 1} were skipped\n`);
       for (const item of keep(fresh)) printLogLine(flags, 'server', item, formatServerItem(item));
       last = fresh.at(-1)?.id ?? last;
-    });
+    }, redact);
   });
 }
 
@@ -2041,7 +2052,7 @@ async function logsConnections(dir: string | undefined, flags: LogFlags): Promis
       : await client.getConnectionLogs(limit);
     const items = redact(fetched.slice(-limit));
     if (flags.json && !flags.follow) {
-      writeJson({ kind: 'connections', ...header, channels, items });
+      writeJson({ kind: 'connections', ...header, channels: redact(channels), items });
       return;
     }
     for (const item of items) printLogLine(flags, 'connections', item, formatConnectionItem(item));
@@ -2057,7 +2068,7 @@ async function logsConnections(dir: string | undefined, flags: LogFlags): Promis
       }
       for (const item of redact(fresh.filter(i => !wanted || wanted.has(i.channelId)))) printLogLine(flags, 'connections', item, formatConnectionItem(item));
       last = fresh.at(-1)?.id ?? last;
-    });
+    }, redact);
   });
 }
 
@@ -2086,7 +2097,7 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
       ? await channelsOnServer(client, flags.channel, idsAndNames)
       : [...idsAndNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
     const counted = await mapLimit(selected, COUNT_CONCURRENCY, async c => ({ ...c, errored: await client.countErroredMessages(c.id, since) }));
-    const neverDeployed = counted.filter(c => c.errored === null).map(c => c.name);
+    const neverDeployed = counted.filter(c => c.errored === null).map(c => redact(c.name));
     let left = limit;
     const channels: ChannelErrors[] = [];
     for (const c of counted) {
@@ -2108,7 +2119,7 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
       }
       messages.sort((a, b) => a.messageId - b.messageId);
       left -= messages.length;
-      channels.push({ id: c.id, name: c.name, errored: c.errored, messages: redact(messages) });
+      channels.push(redact({ id: c.id, name: c.name, errored: c.errored, messages }));
     }
     if (flags.json) {
       writeJson({ kind: 'errors', ...header, since: since.toISOString(), checked: selected.length, neverDeployed, channels });
@@ -2134,7 +2145,7 @@ function addLogFlags(cmd: Command, follow: boolean): Command {
     .option('--json', follow ? 'print one JSON document; with --follow, one JSON object per line' : 'print the result as one JSON document on stdout', false);
   if (follow) {
     cmd.option('-f, --follow', 'keep polling and print new items until Ctrl+C', false)
-      .option('--interval <seconds>', `with --follow: seconds between polls, at least ${MIN_INTERVAL_S} (default ${DEFAULT_INTERVAL_S})`);
+      .option('--interval <seconds>', `with --follow: seconds between polls, ${MIN_INTERVAL_S} to ${MAX_INTERVAL_S} (default ${DEFAULT_INTERVAL_S})`);
   }
   return cmd;
 }

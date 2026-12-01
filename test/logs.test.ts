@@ -84,6 +84,8 @@ describe('options', () => {
     expect(parseInterval(undefined)).toBe(5);
     expect(parseInterval('2')).toBe(2);
     expect(() => parseInterval('1.5')).toThrow(expect.objectContaining({ reason: 'bad-interval' }));
+    // Node clamps a longer timer to 1 ms, which would poll flat out.
+    expect(() => parseInterval('2147484')).toThrow(expect.objectContaining({ reason: 'bad-interval' }));
   });
 
   it('--since takes a duration or an ISO date, never a future one', () => {
@@ -127,7 +129,7 @@ describe('redacting server text', () => {
     const text = 'configurationMap={api.token=com.mirth.connect.util.ConfigurationProperty[value=tok-123, comment=], db.url=com.mirth.connect.util.ConfigurationProperty[value=x, comment=the db]}';
     const out = redactServerText(text, []);
     expect(out).not.toContain('tok-123');
-    expect(out).toContain('api.token=com.mirth.connect.util.ConfigurationProperty[value=<redacted>, comment=]');
+    expect(out).toContain('api.token=<redacted>, comment=]');
     expect(out).toContain('[value=<redacted>, comment=the db]');
   });
 
@@ -149,6 +151,20 @@ describe('redacting server text', () => {
     const out = redactServerText(text, []);
     expect(out).not.toContain('SmtpPw-Probe-77');
     expect(out).toBe('ServerSettings[smtpHost=smtp.example.org,smtpPassword=<redacted>,smtpPort=,smtpUsername=u]');
+  });
+
+  it('a credential value holding commas is redacted up to the next field, since Java does not escape them', () => {
+    expect(redactServerText('S[smtpPassword=first,second,smtpUsername=u]', [])).toBe('S[smtpPassword=<redacted>,smtpUsername=u]');
+    expect(redactServerText('S[smtpPassword=a, b]', [])).toBe('S[smtpPassword=<redacted>]');
+  });
+
+  it('a harmless field before a credential field does not hide it', () => {
+    expect(redactServerText('user=x password=hunter-22', [])).not.toContain('hunter-22');
+  });
+
+  it('a short password cannot break the field name the credential rules need', () => {
+    const out = redactServerText('S[smtpPassword=SmtpPw-Probe-77]', ['a']);
+    expect(out).not.toContain('SmtpPw-Probe-77');
   });
 });
 

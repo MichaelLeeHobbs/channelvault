@@ -38,9 +38,31 @@ export function serverTextSecrets(password: string | undefined, env: Readonly<Re
  * `smtpPassword=…`, and the configuration-restore event lists the whole
  * configuration map as `ConfigurationProperty[value=…, comment=…]`. So
  * credential-named fields and every configuration-map value are redacted.
+ *
+ * The format rules run before the known values: scrubbing a short password
+ * first could break the field name a rule needs (`smtpP<redacted>ssword=`).
+ * Java's form doesn't escape commas in a value, so a credential-named field
+ * runs to the next `, name=`, the closing `]` or the end of the line.
  */
 export function redactServerText(text: string, secrets: Iterable<string>): string {
-  return redactSecretsInText(scrub(text, secrets))
-    .replace(/(ConfigurationProperty\[value=)[\s\S]*?(, comment=)/g, '$1<redacted>$2')
-    .replace(/([\w.-]+)=([^,\]\r\n]+)/g, (whole, name: string) => (isSecretKey(name) ? `${name}=<redacted>` : whole));
+  const ruled = redactSecretsInText(text).replace(/(ConfigurationProperty\[value=)[\s\S]*?(, comment=)/g, '$1<redacted>$2');
+  return scrub(redactNamedFields(ruled), secrets);
+}
+
+function redactNamedFields(text: string): string {
+  const name = /([\w.-]+)=/g;
+  const valueEnd = /,\s?[\w.-]+=|\](?:[,\s]|$)|\r?\n/g;
+  let out = '';
+  let at = 0;
+  for (let m = name.exec(text); m; m = name.exec(text)) {
+    if (!isSecretKey(m[1]!)) continue;
+    const start = m.index + m[0].length;
+    valueEnd.lastIndex = start;
+    const end = valueEnd.exec(text)?.index ?? text.length;
+    if (end === start) continue;
+    out += `${text.slice(at, start)}<redacted>`;
+    at = end;
+    name.lastIndex = end;
+  }
+  return out + text.slice(at);
 }
