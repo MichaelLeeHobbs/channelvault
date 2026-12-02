@@ -41,6 +41,25 @@ export function workTree(dir: string): { top: string; prefix: string } | null {
   return { top, prefix: below ? `${prefix}${below}/` : prefix };
 }
 
+/** `--pathspec-from-file`, which `commitPaths` needs, arrived in git 2.25. */
+export const MIN_GIT: readonly [number, number] = [2, 25];
+
+/** The installed git's major and minor version; null when its output can't be read. */
+export function gitVersion(): [number, number] | null {
+  const m = /git version (\d+)\.(\d+)/.exec(run(process.cwd(), ['--version']).stdout);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/**
+ * Untracked paths (from the repository root) under `pathspecs`, relative to
+ * `cwd`, that git ignores, so `changedPaths` never lists them; a wholly
+ * ignored folder is one entry ending in `/`.
+ */
+export function ignoredPaths(cwd: string, pathspecs: string[]): string[] {
+  const r = run(cwd, ['--literal-pathspecs', 'ls-files', '-z', '--full-name', '--others', '--ignored', '--exclude-standard', '--directory', '--', ...pathspecs]);
+  return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [];
+}
+
 /**
  * Paths, from the repository root, that differ from HEAD (staged, unstaged or
  * untracked) under `pathspecs`, which are relative to `cwd`. A rename lists

@@ -149,6 +149,66 @@ describe('pull --commit', () => {
     expect(git('ls-files', 'prod.env').stdout).toBe('');
   });
 
+  it('refuses a staged change under the tree as dirty', async () => {
+    expect((await pull()).status).toBe(0);
+    await writeFile(path.join(tree, 'channels', 'extra.txt'), 'x\n');
+    expect(git('add', 'mirth/channels/extra.txt').status).toBe(0);
+    const r = await pull();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('error: [tree-dirty]');
+    expect(r.stderr).toContain('mirth/channels/extra.txt');
+  });
+
+  it("refuses before pulling when the tree's own env file and .secrets/ are no longer ignored", async () => {
+    expect((await pull()).status).toBe(0);
+    await mkdir(path.join(tree, '.secrets'), { recursive: true });
+    await writeFile(path.join(tree, '.secrets', 'old.env'), 'X=1\n');
+    await writeFile(path.join(tree, '.gitignore'), '# nothing\n');
+    expect(git('commit', '-q', '-m', 'drop ignores', '--', 'mirth/.gitignore').status).toBe(0);
+    const before = head();
+    const r = await pull();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('error: [env-not-ignored]');
+    expect(r.stderr).toContain(path.join(tree, '.env'));
+    expect(r.stderr).toContain(`${path.join(tree, '.secrets')}${path.sep}`);
+    expect(head()).toBe(before);
+  });
+
+  it('allows an env file another repository would commit, since this commit never reaches it', async () => {
+    const other = path.join(dir, 'dotfiles');
+    await mkdir(other);
+    expect(spawnSync('git', ['init', '-q'], { cwd: other }).status).toBe(0);
+    const envFile = path.join(other, 'prod.env');
+    await writeFile(envFile, 'OTHER=1\n');
+    const r = await pull('--dotenv', envFile);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('committed ');
+  });
+
+  it('refuses before writing when git ignores the whole tree', async () => {
+    await writeFile(path.join(repo, '.gitignore'), 'mirth\n');
+    expect(git('add', '.gitignore').status).toBe(0);
+    expect(git('commit', '-q', '-m', 'ignore').status).toBe(0);
+    const r = await pull();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('error: [tree-ignored]');
+    expect(r.stderr).toContain('Nothing was written');
+    expect(existsSync(tree)).toBe(false);
+  });
+
+  it('writes but does not commit when git ignores a pulled channel, rather than reporting no change', async () => {
+    await writeFile(path.join(repo, '.gitignore'), 'ADT-Router/\n');
+    expect(git('add', '.gitignore').status).toBe(0);
+    expect(git('commit', '-q', '-m', 'ignore').status).toBe(0);
+    const before = head();
+    const r = await pull();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('error: [tree-ignored]');
+    expect(r.stderr).toContain('mirth/channels/ADT-Router/');
+    expect(r.stderr).toContain('The tree was written but not committed');
+    expect(head()).toBe(before);
+  });
+
   it("fails with the hook's message when a hook rejects the commit, keeping the pulled files", async () => {
     await mkdir(path.join(repo, '.hooks'));
     await writeFile(path.join(repo, '.hooks', 'pre-commit'), '#!/bin/sh\necho "hook says no" >&2\nexit 1\n', { mode: 0o755 });

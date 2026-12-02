@@ -36,7 +36,7 @@ import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
   readCredentials, ReasonError, removeCredential, saveProfiles, setCredential, type Profile, type Profiles,
 } from './profiles.js';
-import { changedPaths, commitPaths, describeTreeChange, gitWouldCommit, nearestExisting, workTree } from './git.js';
+import { changedPaths, commitPaths, describeTreeChange, gitVersion, gitWouldCommit, ignoredPaths, MIN_GIT, nearestExisting, workTree } from './git.js';
 import { canonical, isWithin, resolvedPath, samePath } from './paths.js';
 import {
   adoptTarget,
@@ -599,11 +599,6 @@ async function readAllow(root: string): Promise<AllowFile> {
   return { ignore: parsed.ignore ?? [], echo: new Set(echo.map((e) => e.name as string)) };
 }
 
-/**
- * Write a fetched config into the tree with credentials swapped for
- * placeholders; their values go to the env file, never to the tree. Anything
- * that still looks like a secret stops the write unless --extract-secrets.
- */
 interface TreeWrite {
   extracted: number;
   secretsStored: number;
@@ -612,6 +607,11 @@ interface TreeWrite {
   notes: string[];
 }
 
+/**
+ * Write a fetched config into the tree with credentials swapped for
+ * placeholders; their values go to the env file, never to the tree. Anything
+ * that still looks like a secret stops the write unless --extract-secrets.
+ */
 async function writeTree(root: string, fetched: CanonicalConfig, source: string, flags: EnvFlags, envFile: string, serverId?: string): Promise<TreeWrite> {
   const previousMeta = await preflightTree(root, envFile);
   const env = await loadEnv(envFile);
@@ -721,6 +721,10 @@ const listed = (items: string[]) => (items.length > 10 ? [...items.slice(0, 10),
 function commitPreflight(root: string, flags: CommitFlags): void {
   if (flags.message !== undefined && !flags.commit) fail('--message needs --commit', 'flag-conflict');
   if (!flags.commit) return;
+  const version = gitVersion();
+  if (version && (version[0] < MIN_GIT[0] || (version[0] === MIN_GIT[0] && version[1] < MIN_GIT[1]))) {
+    fail(`--commit needs git ${MIN_GIT.join('.')} or later; this is git ${version.join('.')}. Nothing was written`, 'git-too-old');
+  }
   if (!workTree(root)) fail(`${root} is not inside a git work tree; --commit creates no repository: run \`git init\` first, or drop --commit`, 'not-a-repo');
   const cwd = nearestExisting(root);
   const specs = COMMITTED_WRITES.map((item) => path.relative(cwd, path.join(root, item)).split(path.sep).join('/'));
@@ -729,14 +733,25 @@ function commitPreflight(root: string, flags: CommitFlags): void {
     fail(`uncommitted changes where this command writes, which --commit would put in its commit (paths from the repository root): ${listed(dirty)}; ` +
       'commit, stash or discard them first. Nothing was written', 'tree-dirty');
   }
+  const ignored = [...ignoredPaths(cwd, specs), ...COMMITTED_WRITES.filter((item) => !gitWouldCommit(path.join(root, item))).map((item) => path.join(root, item))];
+  if (ignored.length > 0) assertNotIgnored(ignored, false);
 }
 
-/** The env file and secret history, wherever git would commit them. */
+/** An ignored tree path would never be committed, so drift there would go unrecorded while the job reports no change. */
+function assertNotIgnored(ignored: string[], after: boolean): never {
+  fail(`git ignores ${listed([...new Set(ignored)])}, so --commit would never commit changes there; change the ignore rules (\`git check-ignore -v <path>\` names the rule). ` +
+    (after ? 'The tree was written but not committed' : 'Nothing was written'), 'tree-ignored');
+}
+
+/** The env file and secret history, where git would commit them to the tree's repository. */
 function committableSecrets(root: string, envFile: string): string[] {
   const out: string[] = [];
-  if (existsSync(envFile) && gitWouldCommit(envFile)) out.push(envFile);
+  const top = workTree(root)?.top;
+  const envTop = existsSync(envFile) ? workTree(path.dirname(envFile))?.top : undefined;
+  if (top && envTop && samePath(path.resolve(top), path.resolve(envTop)) && gitWouldCommit(envFile)) out.push(envFile);
   const history = path.join(root, '.secrets');
-  if (existsSync(history) && readdirSync(history).some((name) => gitWouldCommit(path.join(history, name)))) out.push(`${history}${path.sep}`);
+  const secretFiles = !existsSync(history) ? [] : statSync(history).isDirectory() ? readdirSync(history).map((name) => path.join(history, name)) : [history];
+  if (secretFiles.some((file) => gitWouldCommit(file))) out.push(`${history}${path.sep}`);
   return out;
 }
 
@@ -751,6 +766,8 @@ function assertSecretsIgnored(root: string, envFile: string, after: boolean): vo
 function commitTree(root: string, envFile: string, flags: CommitFlags, verb: string, source: string): TreeCommit | null {
   assertSecretsIgnored(root, envFile, true);
   const repo = workTree(root) ?? fail(`${root} is no longer inside a git work tree; the tree was written but not committed`, 'not-a-repo');
+  const ignored = ignoredPaths(root, COMMITTED_WRITES);
+  if (ignored.length > 0) assertNotIgnored(ignored, true);
   const paths = changedPaths(root, COMMITTED_WRITES) ?? fail('git status failed; the tree was written but not committed', 'commit-failed');
   if (paths.length === 0) return null;
   const change = describeTreeChange(paths, repo.prefix);
