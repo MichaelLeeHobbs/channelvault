@@ -1128,7 +1128,12 @@ async function scopedPush(
   process.stdout.write(`pushed ${result.applied.length + mapChanged.length} change(s)\n`);
 
   if (toDeploy.length > 0) {
-    const { deployed, skipped, disabled, failures } = await deployChannels(client, toDeploy, nameOf, createdIds);
+    // A single GET /channels/{id} makes Mirth add the channel's tags to its later
+    // configuration exports (seen on 4.5.2), so the next pull would differ: read
+    // the export taken after the save, and single channels only without one.
+    const saved = after ? new Map(channelsOf(after).map((c) => [String(c['id']), c] as const)) : undefined;
+    const readChannel = async (id: string) => (saved ? saved.get(id) : client.getChannel(id));
+    const { deployed, skipped, disabled, failures } = await deployChannels(client, toDeploy, nameOf, createdIds, readChannel);
     process.stdout.write(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
     if (disabled.length) process.stdout.write(`deploy skipped (disabled on the server now): ${disabled.join(', ')}\n`);
     if (skipped.length) process.stdout.write(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);

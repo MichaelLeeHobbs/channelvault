@@ -159,7 +159,8 @@ export async function deployChannels(
   client: MirthClientExt,
   ids: string[],
   nameOf: (id: string) => string,
-  fresh: ReadonlySet<string> = new Set(),
+  fresh: ReadonlySet<string>,
+  readChannel: (id: string) => Promise<Record<string, unknown> | null | undefined>,
 ): Promise<{ deployed: string[]; skipped: string[]; disabled: string[]; failures: Array<{ name: string; error: string }> }> {
   const deployed: string[] = [];
   const skipped: string[] = [];
@@ -174,7 +175,7 @@ export async function deployChannels(
         continue;
       }
       // The plan saw the channel as it would be after the push; someone may have disabled it since.
-      const channel = await client.getChannel(id);
+      const channel = await readChannel(id);
       if (!channel) throw new Error('no longer on the server');
       if (!channelEnabled(channel)) {
         disabled.push(nameOf(id));

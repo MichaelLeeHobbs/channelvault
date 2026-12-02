@@ -7,7 +7,7 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 ### Added
 
 - **`push --deploy-new` and `push --deploy-all`** ([#38](https://github.com/MichaelLeeHobbs/channelvault/issues/38)). `--deploy-new` also deploys the channels the push creates, which plain `--deploy` never did (a new channel isn't deployed when the push is planned). `--deploy-all` redeploys every enabled channel that is deployed now, for a server-wide change such as global scripts; undeployed channels stay down, and so do channels `--pause` holds that the push doesn't change. Both imply `--deploy`, work with `--pause`, and keep its safety model: a status read right before each redeploy, per-channel failures, exit 1 if any deploy failed. Neither combines with `--whole-server` (`[flag-conflict]`). When there is nothing to push, nothing is deployed.
-- **A disabled channel is never deployed** by any deploy flag. It is checked as it will be after the push when planning, and read from the server again right before each deploy, and listed in the plan as `not deployed (disabled)`.
+- **A disabled channel is never deployed** by any deploy flag. It is checked as it will be after the push when planning, and checked again in the configuration the server reports after the save, and listed in the plan as `not deployed (disabled)`.
 
 ### Changed
 
