@@ -407,13 +407,14 @@ describe('deploy flags', () => {
   it('--deploy-all redeploys every deployed channel, and skips undeployed and disabled ones', async () => {
     await edit('Alpha');
     await disableInTree('Beta');
-    mirth.deployed = new Set(['c1', 'c2']);
+    await addDelta();
+    mirth.deployed = new Set(['c1', 'c2', 'c3']);
     const result = await runCli(pushArgs('--yes', '--deploy-all'), env);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('then redeploy: Alpha\n');
-    expect(result.stdout).toContain('not redeployed (not deployed on the server now): Gamma');
+    expect(result.stdout).toContain('then redeploy: Alpha, Gamma\n');
+    expect(result.stdout).toContain('not redeployed (not deployed on the server now): Delta');
     expect(result.stdout).toContain('not deployed (disabled): Beta');
-    expect(deploys()).toEqual(['POST /api/channels/c1/_deploy']);
+    expect(deploys()).toEqual(['POST /api/channels/c1/_deploy', 'POST /api/channels/c3/_deploy']);
   });
 
   it.each([['--deploy'], ['--deploy-new'], ['--deploy-all']])('never deploys a disabled channel with %s', async flag => {

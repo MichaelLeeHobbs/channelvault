@@ -207,12 +207,12 @@ export interface Plan {
   disabledIds: string[];
 }
 
-export function channelEnabled(channel: Obj): boolean {
+export function channelEnabled(channel: Record<string, unknown>): boolean {
   const md = isObj(channel['exportData']) ? channel['exportData']['metadata'] : undefined;
   return !(isObj(md) && md['enabled'] === false);
 }
 
-export type NotDeployedReason = 'disabled' | 'not-deployed';
+export type NotDeployedReason = 'disabled' | 'not-deployed' | 'paused';
 
 export interface DeployPlan {
   /** Channels to deploy, in order. */
@@ -232,9 +232,10 @@ export interface DeployFlags {
  * Which channels a push deploys. A disabled channel is never deployed, and an
  * existing channel only if it is deployed now: an undeployed one may have been
  * taken down on purpose. `--deploy-new` adds the channels the push creates,
- * `--deploy-all` every channel.
+ * `--deploy-all` every channel, except the `paused` ones (`--pause`) the push
+ * doesn't change: a redeploy would restart them mid-push.
  */
-export function planDeploys(plan: Plan, deployed: ReadonlySet<string>, flags: DeployFlags): DeployPlan {
+export function planDeploys(plan: Plan, deployed: ReadonlySet<string>, flags: DeployFlags, paused: ReadonlySet<string> = new Set()): DeployPlan {
   const created = new Set(plan.changes.filter((c) => c.kind === 'channel' && c.op === 'create').map((c) => c.id));
   const disabled = new Set(plan.disabledIds);
   const affected = new Set([...plan.deployIds, ...plan.deployDisabledIds, ...(flags.deployNew ? created : [])]);
@@ -246,6 +247,8 @@ export function planDeploys(plan: Plan, deployed: ReadonlySet<string>, flags: De
     } else if (flags.deployNew && created.has(id)) {
       result.deploy.push(id);
       result.fresh.push(id);
+    } else if (paused.has(id) && !affected.has(id)) {
+      result.skipped.push({ id, reason: 'paused' });
     } else if (deployed.has(id)) {
       result.deploy.push(id);
     } else {

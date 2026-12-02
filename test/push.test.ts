@@ -299,6 +299,17 @@ describe('planDeploys', () => {
     });
   });
 
+  it('--deploy-all leaves out a channel --pause holds unless the push changes it', () => {
+    const local = server();
+    ch(local, 0)['deployScript'] = 'changed';
+    const plan = planPush(local, server());
+    const flags = { deploy: true, deployAll: true };
+    expect(planDeploys(plan, new Set(['c1', 'c2']), flags, new Set(['c2']))).toEqual({
+      deploy: ['c1'], fresh: [], skipped: [{ id: 'c2', reason: 'paused' }],
+    });
+    expect(planDeploys(plan, new Set(['c1', 'c2']), flags, new Set(['c1'])).deploy).toEqual(['c1', 'c2']);
+  });
+
   it('does not deploy a channel the push deletes', () => {
     const local = server();
     ((local['channels'] as Obj)['channel'] as Obj[]).splice(1, 1);

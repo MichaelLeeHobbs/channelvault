@@ -23,6 +23,7 @@ import {
   type Change,
   type Plan,
   type Scope,
+  channelEnabled,
 } from './index.js';
 
 type Obj = Record<string, Json>;
@@ -159,9 +160,10 @@ export async function deployChannels(
   ids: string[],
   nameOf: (id: string) => string,
   fresh: ReadonlySet<string> = new Set(),
-): Promise<{ deployed: string[]; skipped: string[]; failures: Array<{ name: string; error: string }> }> {
+): Promise<{ deployed: string[]; skipped: string[]; disabled: string[]; failures: Array<{ name: string; error: string }> }> {
   const deployed: string[] = [];
   const skipped: string[] = [];
+  const disabled: string[] = [];
   const failures: Array<{ name: string; error: string }> = [];
   for (const id of ids) {
     try {
@@ -171,13 +173,20 @@ export async function deployChannels(
         skipped.push(nameOf(id));
         continue;
       }
+      // The plan saw the channel as it would be after the push; someone may have disabled it since.
+      const channel = await client.getChannel(id);
+      if (!channel) throw new Error('no longer on the server');
+      if (!channelEnabled(channel)) {
+        disabled.push(nameOf(id));
+        continue;
+      }
       await client.deployChannel(id);
       deployed.push(nameOf(id));
     } catch (err) {
       failures.push({ name: nameOf(id), error: err instanceof Error ? err.message : String(err) });
     }
   }
-  return { deployed, skipped, failures };
+  return { deployed, skipped, disabled, failures };
 }
 
 // --- refresh revisions in the tree ------------------------------------------

@@ -40,7 +40,6 @@ import { canonical, isWithin, resolvedPath, samePath } from './paths.js';
 import {
   adoptTarget,
   changedSince,
-  channelEnabled,
   channelsOf,
   knownAfterPush,
   librariesOf,
@@ -997,8 +996,9 @@ async function scopedPush(
   const nameOf = (id: string): string => names.get(id) ?? id;
 
   // Nothing is deployed when nothing is pushed, --deploy-all included.
+  const paused = new Set((live.pause?.rows ?? []).filter((r) => r.change).map((r) => r.id));
   const deploys: DeployPlan = flags.deploy && shown.changes.length > 0
-    ? planDeploys(plan, await client.getDeployedChannelIds(), flags)
+    ? planDeploys(plan, await client.getDeployedChannelIds(), flags, paused)
     : { deploy: [], fresh: [], skipped: [] };
   const toDeploy = deploys.deploy;
   const createdIds = new Set(deploys.fresh);
@@ -1029,6 +1029,8 @@ async function scopedPush(
     if (notDeployed.length > 0) process.stdout.write(`not redeployed (not deployed on the server now): ${notDeployed.join(', ')}\n`);
     const disabled = skippedFor('disabled');
     if (disabled.length > 0) process.stdout.write(`not deployed (disabled): ${disabled.join(', ')}\n`);
+    const pausedOnly = skippedFor('paused');
+    if (pausedOnly.length > 0) process.stdout.write(`not redeployed (paused by --pause, not changed): ${pausedOnly.join(', ')}\n`);
   }
   if (plan.notPushed.length > 0) {
     const mapHint = plan.notPushed.includes('configurationMap') ? ', or --config-map-key for named configuration-map keys' : '';
@@ -1126,13 +1128,9 @@ async function scopedPush(
   process.stdout.write(`pushed ${result.applied.length + mapChanged.length} change(s)\n`);
 
   if (toDeploy.length > 0) {
-    // The plan saw the tree's copy; a channel disabled on the server since then is still never deployed.
-    const disabledNow = new Set(after ? channelsOf(after).filter((c) => !channelEnabled(c)).map((c) => String(c['id'])) : []);
-    const ids = toDeploy.filter((id) => !disabledNow.has(id));
-    const { deployed, skipped, failures } = await deployChannels(client, ids, nameOf, createdIds);
+    const { deployed, skipped, disabled, failures } = await deployChannels(client, toDeploy, nameOf, createdIds);
     process.stdout.write(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
-    const nowDisabled = toDeploy.filter((id) => disabledNow.has(id));
-    if (nowDisabled.length) process.stdout.write(`deploy skipped (disabled on the server now): ${nowDisabled.map(nameOf).join(', ')}\n`);
+    if (disabled.length) process.stdout.write(`deploy skipped (disabled on the server now): ${disabled.join(', ')}\n`);
     if (skipped.length) process.stdout.write(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);
     for (const f of failures) process.stderr.write(`deploy failed: ${f.name}: ${scrubKnown(f.error)}\n`);
     if (failures.length > 0) process.exitCode = 1;
