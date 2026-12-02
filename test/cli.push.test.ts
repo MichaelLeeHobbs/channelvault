@@ -378,6 +378,84 @@ describe('CLI partial pushes', () => {
   });
 });
 
+describe('deploy flags', () => {
+  const channelFile = (name: string) => path.join(tree, 'channels', name, 'channel.json');
+  const disableInTree = async (name: string) => {
+    const channel = JSON.parse(await readFile(channelFile(name), 'utf8'));
+    channel.exportData.metadata.enabled = false;
+    await writeFile(channelFile(name), JSON.stringify(channel));
+  };
+  const addDelta = async () => {
+    await cp(path.join(tree, 'channels', 'Alpha'), path.join(tree, 'channels', 'Delta'), { recursive: true });
+    const channel = JSON.parse(await readFile(channelFile('Delta'), 'utf8'));
+    channel.id = 'c4'; channel.name = 'Delta'; channel.revision = 0;
+    await writeFile(channelFile('Delta'), JSON.stringify(channel));
+  };
+  const deploys = () => writes().filter(w => w.endsWith('/_deploy'));
+
+  it('deploys a channel the push creates with --deploy-new, and not with plain --deploy', async () => {
+    await addDelta();
+    const plain = await runCli(pushArgs('--plan-only', '--deploy'), env);
+    expect(plain.stdout).toContain('not redeployed (not deployed on the server now): Delta');
+    const result = await runCli(pushArgs('--yes', '--deploy-new'), env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('then deploy (new): Delta');
+    expect(result.stdout).toContain('deployed 1 of 1 channel(s)');
+    expect(deploys()).toEqual(['POST /api/channels/c4/_deploy']);
+  });
+
+  it('--deploy-all redeploys every deployed channel, and skips undeployed and disabled ones', async () => {
+    await edit('Alpha');
+    await disableInTree('Beta');
+    mirth.deployed = new Set(['c1', 'c2']);
+    const result = await runCli(pushArgs('--yes', '--deploy-all'), env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('then redeploy: Alpha\n');
+    expect(result.stdout).toContain('not redeployed (not deployed on the server now): Gamma');
+    expect(result.stdout).toContain('not deployed (disabled): Beta');
+    expect(deploys()).toEqual(['POST /api/channels/c1/_deploy']);
+  });
+
+  it.each([['--deploy'], ['--deploy-new'], ['--deploy-all']])('never deploys a disabled channel with %s', async flag => {
+    await disableInTree('Beta');
+    mirth.deployed = new Set(['c2']);
+    const result = await runCli(pushArgs('--yes', flag), env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('not deployed (disabled): Beta');
+    expect(deploys()).toEqual([]);
+  });
+
+  it('skips a channel disabled on the server while the push was saving', async () => {
+    await edit('Alpha');
+    mirth.deployed = new Set(['c1', 'c3']);
+    mirth.onRequest = req => {
+      if (req.method === 'PUT' && req.path === '/api/channels/c1') {
+        const gamma = channelsOf(mirth.config).find(c => c['id'] === 'c3')!;
+        (gamma['exportData'] as { metadata: { enabled: boolean } }).metadata.enabled = false;
+      }
+    };
+    const result = await runCli(pushArgs('--yes', '--deploy-all'), env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('deploy skipped (disabled on the server now): Gamma');
+    expect(deploys()).toEqual(['POST /api/channels/c1/_deploy']);
+  });
+
+  it('deploys nothing when there is nothing to push, --deploy-all included', async () => {
+    mirth.deployed = new Set(['c1']);
+    const result = await runCli(pushArgs('--yes', '--deploy-all'), env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('nothing to push');
+    expect(mirth.writes).toEqual([]);
+  });
+
+  it.each([['--deploy-new'], ['--deploy-all']])('refuses %s with --whole-server, which redeploys everything itself', async flag => {
+    const result = await runCli(pushArgs('--yes', '--whole-server', flag), env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`error: [flag-conflict] ${flag} cannot be combined with --whole-server`);
+    expect(mirth.writes).toEqual([]);
+  });
+});
+
 describe('template and library checks immediately before saving', () => {
   async function setupLibrary() {
     mirth.config.codeTemplateLibraries = { codeTemplateLibrary: [{

@@ -3,7 +3,7 @@
  * `push --plan-only [--json]`, for scripts, CI and AI agents.
  */
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -135,7 +135,33 @@ describe('push --plan-only', () => {
     await edit('Alpha');
     await edit('Beta');
     const out = json((await push('--plan-only', '--json', '--deploy')).stdout);
-    expect(out).toMatchObject({ redeploy: ['Alpha'], notRedeployed: ['Beta'] });
+    expect(out).toMatchObject({ redeploy: ['Alpha'], notRedeployed: [{ name: 'Beta', reason: 'not-deployed' }] });
+  });
+
+  it('lists new, deployed and disabled channels under --deploy-new and --deploy-all', async () => {
+    mirth.deployed = new Set(['c1', 'c2']);
+    await edit('Alpha');
+    const betaFile = path.join(tree, 'channels', 'Beta', 'channel.json');
+    const beta = JSON.parse(await readFile(betaFile, 'utf8'));
+    beta.exportData.metadata.enabled = false;
+    await writeFile(betaFile, JSON.stringify(beta));
+    await cp(path.join(tree, 'channels', 'Alpha'), path.join(tree, 'channels', 'Delta'), { recursive: true });
+    const deltaFile = path.join(tree, 'channels', 'Delta', 'channel.json');
+    const delta = JSON.parse(await readFile(deltaFile, 'utf8'));
+    Object.assign(delta, { id: 'c9', name: 'Delta', revision: 0 });
+    await writeFile(deltaFile, JSON.stringify(delta));
+
+    const plain = json((await push('--plan-only', '--json', '--deploy')).stdout);
+    expect(plain).toMatchObject({ redeploy: ['Alpha'], notRedeployed: [{ name: 'Beta', reason: 'disabled' }, { name: 'Delta', reason: 'not-deployed' }] });
+    expect(plain['notRedeployed']).toHaveLength(2);
+    const fresh = json((await push('--plan-only', '--json', '--deploy-new')).stdout);
+    expect(fresh).toMatchObject({ redeploy: ['Alpha', 'Delta'], notRedeployed: [{ name: 'Beta', reason: 'disabled' }] });
+    const all = json((await push('--plan-only', '--json', '--deploy-all')).stdout);
+    expect(all).toMatchObject({
+      redeploy: ['Alpha'],
+      notRedeployed: [{ name: 'Beta', reason: 'disabled' }, { name: 'Delta', reason: 'not-deployed' }],
+    });
+    expect(mirth.writes).toEqual([]);
   });
 
   it('covers --whole-server too', async () => {

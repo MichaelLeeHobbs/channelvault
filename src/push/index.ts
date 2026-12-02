@@ -197,8 +197,62 @@ export interface Plan {
   serverOnly: string[];
   /** Top-level sections that differ but that scoped push does not send. */
   notPushed: string[];
-  /** Channels to redeploy with --deploy: changed ones and users of changed libraries. */
+  /** Channels to redeploy with --deploy: changed ones and users of changed libraries, if enabled. */
   deployIds: string[];
+  /** Channels --deploy would redeploy but that are disabled after the push. */
+  deployDisabledIds: string[];
+  /** Every channel that exists after the push. */
+  channelIds: string[];
+  /** Of those, the disabled ones. */
+  disabledIds: string[];
+}
+
+export function channelEnabled(channel: Obj): boolean {
+  const md = isObj(channel['exportData']) ? channel['exportData']['metadata'] : undefined;
+  return !(isObj(md) && md['enabled'] === false);
+}
+
+export type NotDeployedReason = 'disabled' | 'not-deployed';
+
+export interface DeployPlan {
+  /** Channels to deploy, in order. */
+  deploy: string[];
+  /** Of `deploy`, the channels this push creates: deployed without the "still deployed" check. */
+  fresh: string[];
+  skipped: Array<{ id: string; reason: NotDeployedReason }>;
+}
+
+export interface DeployFlags {
+  deploy?: boolean;
+  deployNew?: boolean;
+  deployAll?: boolean;
+}
+
+/**
+ * Which channels a push deploys. A disabled channel is never deployed, and an
+ * existing channel only if it is deployed now: an undeployed one may have been
+ * taken down on purpose. `--deploy-new` adds the channels the push creates,
+ * `--deploy-all` every channel.
+ */
+export function planDeploys(plan: Plan, deployed: ReadonlySet<string>, flags: DeployFlags): DeployPlan {
+  const created = new Set(plan.changes.filter((c) => c.kind === 'channel' && c.op === 'create').map((c) => c.id));
+  const disabled = new Set(plan.disabledIds);
+  const affected = new Set([...plan.deployIds, ...plan.deployDisabledIds, ...(flags.deployNew ? created : [])]);
+  const candidates = flags.deployAll ? plan.channelIds : plan.channelIds.filter((id) => affected.has(id));
+  const result: DeployPlan = { deploy: [], fresh: [], skipped: [] };
+  for (const id of candidates) {
+    if (disabled.has(id)) {
+      result.skipped.push({ id, reason: 'disabled' });
+    } else if (flags.deployNew && created.has(id)) {
+      result.deploy.push(id);
+      result.fresh.push(id);
+    } else if (deployed.has(id)) {
+      result.deploy.push(id);
+    } else {
+      result.skipped.push({ id, reason: 'not-deployed' });
+    }
+  }
+  return result;
 }
 
 export interface Scope {
@@ -549,22 +603,20 @@ export function planPush(
         .sort()
     : [];
 
-  // Only enabled channels that will exist after the push can be deployed.
-  const enabled = new Set(
-    [...effective.values()]
-      .filter((c) => {
-        const md = isObj(c['exportData']) ? c['exportData']['metadata'] : undefined;
-        return !(isObj(md) && md['enabled'] === false);
-      })
-      .map(idOf),
-  );
+  // Only channels that will exist after the push can be deployed.
+  const disabledIds = [...effective.values()].filter((c) => !channelEnabled(c)).map(idOf);
+  const disabled = new Set(disabledIds);
+  const existing = [...deploy].filter((id) => effective.has(id));
 
   return {
     changes,
     conflicts,
     serverOnly,
     notPushed,
-    deployIds: [...deploy].filter((id) => enabled.has(id)),
+    deployIds: existing.filter((id) => !disabled.has(id)),
+    deployDisabledIds: existing.filter((id) => disabled.has(id)),
+    channelIds: [...effective.keys()],
+    disabledIds,
   };
 }
 

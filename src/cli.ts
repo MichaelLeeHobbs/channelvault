@@ -40,6 +40,7 @@ import { canonical, isWithin, resolvedPath, samePath } from './paths.js';
 import {
   adoptTarget,
   changedSince,
+  channelEnabled,
   channelsOf,
   knownAfterPush,
   librariesOf,
@@ -48,11 +49,14 @@ import {
   newerOnServer,
   normalizeEolDeep,
   withoutVolatile,
+  planDeploys,
   planPush,
   resourceIds,
   sameServerConfig,
   type Change,
+  type DeployPlan,
   type Known,
+  type NotDeployedReason,
   type Plan,
   type Scope,
 } from './push/index.js';
@@ -868,7 +872,7 @@ function reportPlanOnly(
   plan: ShownPlan,
   problems: string[],
   live: Live,
-  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; redeploy?: string[]; notRedeployed?: string[] },
+  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; redeploy?: string[]; notRedeployed?: Array<{ name: string; reason: NotDeployedReason }> },
 ): void {
   if (flags.json) {
     writeJson({
@@ -904,6 +908,8 @@ interface PushFlags extends ConnectionFlags, BackupFlags, JsonFlags {
   planOnly?: boolean;
   allowDeletes?: boolean;
   deploy?: boolean;
+  deployNew?: boolean;
+  deployAll?: boolean;
   force?: boolean;
   yes?: boolean;
   overwriteConfigMap?: boolean;
@@ -990,11 +996,13 @@ async function scopedPush(
   );
   const nameOf = (id: string): string => names.get(id) ?? id;
 
-  // --deploy refreshes what is running; it never starts a channel that is not
-  // deployed now (an operator may have taken it down on purpose).
-  const deployed = flags.deploy && plan.deployIds.length > 0 ? await client.getDeployedChannelIds() : new Set<string>();
-  const toDeploy = plan.deployIds.filter((id) => deployed.has(id));
-  const notDeployed = flags.deploy ? plan.deployIds.filter((id) => !deployed.has(id)) : [];
+  // Nothing is deployed when nothing is pushed, --deploy-all included.
+  const deploys: DeployPlan = flags.deploy && shown.changes.length > 0
+    ? planDeploys(plan, await client.getDeployedChannelIds(), flags)
+    : { deploy: [], fresh: [], skipped: [] };
+  const toDeploy = deploys.deploy;
+  const createdIds = new Set(deploys.fresh);
+  const skippedFor = (reason: NotDeployedReason): string[] => deploys.skipped.filter((s) => s.reason === reason).map((s) => nameOf(s.id));
   // A redeploy starts the channel again at once, so pausing it would protect nothing.
   const pausedAndRedeployed = (live.pause?.rows ?? []).filter((r) => r.change && toDeploy.includes(r.id)).map((r) => r.name);
   if (pausedAndRedeployed.length) {
@@ -1002,7 +1010,9 @@ async function scopedPush(
   }
 
   if (flags.planOnly && flags.json) {
-    const redeploy = flags.deploy ? { redeploy: toDeploy.map(nameOf), notRedeployed: notDeployed.map(nameOf) } : {};
+    const redeploy = flags.deploy
+      ? { redeploy: toDeploy.map(nameOf), notRedeployed: deploys.skipped.map((s) => ({ name: nameOf(s.id), reason: s.reason })) }
+      : {};
     reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', ...redeploy });
     return;
   }
@@ -1011,10 +1021,14 @@ async function scopedPush(
   } else {
     process.stdout.write(`Push to ${target}:\n`);
     printChanges(shown);
-    if (toDeploy.length > 0) process.stdout.write(`then redeploy: ${toDeploy.map(nameOf).join(', ')}\n`);
-    if (notDeployed.length > 0) {
-      process.stdout.write(`not redeployed (not deployed on the server now): ${notDeployed.map(nameOf).join(', ')}\n`);
-    }
+    const created = toDeploy.filter((id) => createdIds.has(id));
+    const redeployed = toDeploy.filter((id) => !createdIds.has(id));
+    if (created.length > 0) process.stdout.write(`then deploy (new): ${created.map(nameOf).join(', ')}\n`);
+    if (redeployed.length > 0) process.stdout.write(`then redeploy: ${redeployed.map(nameOf).join(', ')}\n`);
+    const notDeployed = skippedFor('not-deployed');
+    if (notDeployed.length > 0) process.stdout.write(`not redeployed (not deployed on the server now): ${notDeployed.join(', ')}\n`);
+    const disabled = skippedFor('disabled');
+    if (disabled.length > 0) process.stdout.write(`not deployed (disabled): ${disabled.join(', ')}\n`);
   }
   if (plan.notPushed.length > 0) {
     const mapHint = plan.notPushed.includes('configurationMap') ? ', or --config-map-key for named configuration-map keys' : '';
@@ -1112,8 +1126,13 @@ async function scopedPush(
   process.stdout.write(`pushed ${result.applied.length + mapChanged.length} change(s)\n`);
 
   if (toDeploy.length > 0) {
-    const { deployed, skipped, failures } = await deployChannels(client, toDeploy, nameOf);
+    // The plan saw the tree's copy; a channel disabled on the server since then is still never deployed.
+    const disabledNow = new Set(after ? channelsOf(after).filter((c) => !channelEnabled(c)).map((c) => String(c['id'])) : []);
+    const ids = toDeploy.filter((id) => !disabledNow.has(id));
+    const { deployed, skipped, failures } = await deployChannels(client, ids, nameOf, createdIds);
     process.stdout.write(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
+    const nowDisabled = toDeploy.filter((id) => disabledNow.has(id));
+    if (nowDisabled.length) process.stdout.write(`deploy skipped (disabled on the server now): ${nowDisabled.map(nameOf).join(', ')}\n`);
     if (skipped.length) process.stdout.write(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);
     for (const f of failures) process.stderr.write(`deploy failed: ${f.name}: ${scrubKnown(f.error)}\n`);
     if (failures.length > 0) process.exitCode = 1;
@@ -1612,7 +1631,9 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     .option('--global-scripts', 'with --channel/--library: also push global scripts')
     .option('--config-map-key <name>', 'push this configuration-map key (alone: only the named keys); repeatable', collect)
     .option('--allow-deletes', 'delete server resources that are missing from the tree', false)
-    .option('--deploy', 'redeploy the changed channels and the channels using changed code templates', false)
+    .option('--deploy', 'redeploy the changed channels and the channels using changed code templates (deployed ones only; never a disabled channel)', false)
+    .option('--deploy-new', 'also deploy the channels this push creates; implies --deploy', false)
+    .option('--deploy-all', 'after the push, redeploy every enabled channel that is deployed now; implies --deploy', false)
     .option('--force', "push even if the server changed since the last pull (overwrites the server's version)", false)
     .option('--ignore-origin', 'push a tree that was exploded from an XML backup (normally refused)', false)
     .option('--whole-server', 'replace the entire server configuration instead (settings, config map, groups too)', false)
@@ -1642,6 +1663,10 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
       fail('--whole-server replaces everything; it cannot be combined with --channel, --library, --global-scripts or --config-map-key');
     }
     if (flags.overwriteConfigMap && !flags.wholeServer) fail('--overwrite-config-map needs --whole-server');
+    if (flags.wholeServer && (flags.deployNew || flags.deployAll)) {
+      fail(`${flags.deployNew ? '--deploy-new' : '--deploy-all'} cannot be combined with --whole-server: with --deploy, Mirth redeploys every channel as part of the replace`, 'flag-conflict');
+    }
+    if (flags.deployNew || flags.deployAll) flags.deploy = true;
     if (flags.pause && flags.wholeServer && flags.deploy) {
       fail('--pause cannot be combined with --whole-server --deploy: Mirth redeploys every channel, the paused ones too, which starts them again mid-push', 'flag-conflict');
     }

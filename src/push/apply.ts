@@ -158,6 +158,7 @@ export async function deployChannels(
   client: MirthClientExt,
   ids: string[],
   nameOf: (id: string) => string,
+  fresh: ReadonlySet<string> = new Set(),
 ): Promise<{ deployed: string[]; skipped: string[]; failures: Array<{ name: string; error: string }> }> {
   const deployed: string[] = [];
   const skipped: string[] = [];
@@ -166,7 +167,7 @@ export async function deployChannels(
     try {
       // The preview is only a candidate list. An operator may have taken a
       // channel down while saving, or while a previous channel was deploying.
-      if (!(await client.getDeployedChannelIds()).has(id)) {
+      if (!fresh.has(id) && !(await client.getDeployedChannelIds()).has(id)) {
         skipped.push(nameOf(id));
         continue;
       }
