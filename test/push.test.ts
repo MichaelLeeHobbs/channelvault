@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { MirthClientExt } from '../src/client/index.js';
 import { createExplodeEngine } from '../src/explode/index.js';
-import { changedSince, findChannel, findTemplate, librariesInSync, librariesToSend, planPush, resourceIds, templatesOf, type Plan } from '../src/push/index.js';
+import { changedSince, findChannel, findTemplate, librariesInSync, librariesToSend, planDeploys, planPush, resourceIds, templatesOf, type Plan } from '../src/push/index.js';
 import { applyPlan, refreshRevisions } from '../src/push/apply.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 
@@ -255,6 +255,68 @@ function fakeClient(serverChannel: Obj | null = null, failOn?: string, currentCo
   } as unknown as MirthClientExt;
   return { client, calls, bodies };
 }
+
+describe('planDeploys', () => {
+  const disable = (c: CanonicalConfig, i: number) => { ((ch(c, i)['exportData'] as Obj)['metadata'] as Obj)['enabled'] = false; };
+  const withGamma = (enabled = true): CanonicalConfig => {
+    const local = server();
+    ((local['channels'] as Obj)['channel'] as Obj[]).push(channel('c3', 'Gamma'));
+    if (!enabled) disable(local, 2);
+    return local;
+  };
+
+  it('redeploys changed channels only if deployed now, and never a disabled one', () => {
+    const local = server();
+    ch(local, 0)['deployScript'] = 'changed';
+    ch(local, 1)['deployScript'] = 'changed';
+    expect(planDeploys(planPush(local, server()), new Set(['c1']), { deploy: true })).toEqual({
+      deploy: ['c1'], fresh: [], skipped: [{ id: 'c2', reason: 'not-deployed' }],
+    });
+    disable(local, 0);
+    expect(planDeploys(planPush(local, server()), new Set(['c1']), { deploy: true }).skipped)
+      .toContainEqual({ id: 'c1', reason: 'disabled' });
+  });
+
+  it('deploys a channel the push creates only with --deploy-new', () => {
+    const plan = planPush(withGamma(), server());
+    expect(planDeploys(plan, new Set(), { deploy: true })).toEqual({ deploy: [], fresh: [], skipped: [{ id: 'c3', reason: 'not-deployed' }] });
+    expect(planDeploys(plan, new Set(), { deploy: true, deployNew: true })).toEqual({ deploy: ['c3'], fresh: ['c3'], skipped: [] });
+  });
+
+  it('never deploys a disabled new channel, even with --deploy-new', () => {
+    const plan = planPush(withGamma(false), server());
+    expect(planDeploys(plan, new Set(), { deploy: true, deployNew: true })).toEqual({ deploy: [], fresh: [], skipped: [{ id: 'c3', reason: 'disabled' }] });
+  });
+
+  it('--deploy-all redeploys every deployed channel, skipping undeployed and disabled ones', () => {
+    const remote = withGamma();
+    const local = withGamma();
+    disable(local, 2);
+    ch(local, 0)['deployScript'] = 'changed';
+    const plan = planPush(local, remote);
+    expect(planDeploys(plan, new Set(['c1', 'c3']), { deploy: true, deployAll: true })).toEqual({
+      deploy: ['c1'], fresh: [], skipped: [{ id: 'c2', reason: 'not-deployed' }, { id: 'c3', reason: 'disabled' }],
+    });
+  });
+
+  it('--deploy-all leaves out a channel --pause holds unless the push changes it', () => {
+    const local = server();
+    ch(local, 0)['deployScript'] = 'changed';
+    const plan = planPush(local, server());
+    const flags = { deploy: true, deployAll: true };
+    expect(planDeploys(plan, new Set(['c1', 'c2']), flags, new Set(['c2']))).toEqual({
+      deploy: ['c1'], fresh: [], skipped: [{ id: 'c2', reason: 'paused' }],
+    });
+    expect(planDeploys(plan, new Set(['c1', 'c2']), flags, new Set(['c1'])).deploy).toEqual(['c1', 'c2']);
+  });
+
+  it('does not deploy a channel the push deletes', () => {
+    const local = server();
+    ((local['channels'] as Obj)['channel'] as Obj[]).splice(1, 1);
+    const plan = planPush(local, server());
+    expect(planDeploys(plan, new Set(['c1', 'c2']), { deploy: true, deployAll: true }).deploy).toEqual(['c1']);
+  });
+});
 
 describe('applyPlan', () => {
   function bigChange(): CanonicalConfig {

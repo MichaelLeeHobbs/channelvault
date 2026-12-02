@@ -86,7 +86,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     examples: [
       { run: 'channelvault push ./mirth --profile prod --plan-only', note: 'the plan and what would stop it; changes nothing' },
       { run: 'channelvault push ./mirth --profile prod --channel "ADT Router" --deploy', note: 'one channel, then redeploy it' },
-      { run: 'channelvault push ./mirth --profile prod --library Formatting --deploy', note: 'one library, then redeploy the channels using it' },
+      { run: 'channelvault push ./mirth --profile prod --deploy-new', note: 'redeploy what changed and deploy the channels the push creates' },
       { run: 'channelvault push ./mirth --plan-only --json' },
     ],
     exitCodes: [

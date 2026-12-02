@@ -174,6 +174,18 @@ describe('push --pause', () => {
     expect([mirth.states.get('c1'), mirth.states.get('c2')]).toEqual(['STARTED', 'PAUSED']);
   });
 
+  it('works with --deploy-all: leaves the paused channels it does not change out of the redeploy', async () => {
+    await edit();
+    const plan = await run(...pushArgs('--deploy-all', '--plan-only', '--json'));
+    expect(JSON.parse(plan.stdout)).toMatchObject({ redeploy: ['Lab Feed', 'Outbound'], notRedeployed: [{ name: 'Router', reason: 'paused' }, { name: 'Archive', reason: 'not-deployed' }] });
+    const r = await run(...pushArgs('--deploy-all', '--yes'));
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain('not redeployed (paused by --pause, not changed): Router');
+    expect(order()).toEqual([
+      'POST /api/channels/c1/_pause', 'PUT /api/channels/c3', 'POST /api/channels/c2/_deploy', 'POST /api/channels/c3/_deploy', 'POST /api/channels/c1/_resume',
+    ]);
+  });
+
   it('still resumes them when the push fails', async () => {
     await edit();
     mirth.onRequest = req => (req.method === 'PUT' && req.path === '/api/channels/c3' ? { status: 500, body: 'boom' } : undefined);
