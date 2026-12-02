@@ -86,14 +86,30 @@ channelvault profile list|add|set|set-password|remove|check|repin   # saved conn
 
 `diff` exits 0 when the tree matches the server, 1 when they differ, and 2 on any error (including a bad flag), so a scheduled drift check can tell drift from an outage. It compares content: Mirth bumps revision numbers and timestamps on any save (even an unchanged one in the Administrator) and on a restore, so those are reported as a note ("pull to update the tree's baseline") and don't count as differences. When a `{{env:NAME}}` placeholder at a value the server also holds can't be filled, from the env file or the environment, `diff` exits 2 rather than reporting every secret as drift: `[env-missing]` when the env file it looked for doesn't exist (the message names it), `[env-incomplete]` naming the variables an existing env file lacks. Pass `--dotenv`, or set the profile's `dotenv`. A placeholder used only by a resource the server doesn't have yet (a new channel) is named in a note instead.
 
-For scripts, CI and AI agents, `status`, `diff`, `push --plan-only`, `channel <action> --plan-only` and the `logs` commands take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
+For scripts, CI and AI agents, `pull`, `explode`, `status`, `diff`, `push --plan-only`, `channel <action> --plan-only` and the `logs` commands take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code.
 
+- `pull --json`: `{ serverId, connection, root, channels, codeTemplates, extracted, secretsStored, envBackup, notes, commit }`, where `extracted` counts secrets moved out of values, `secretsStored` the values written to the env file, `envBackup` the previous env file's copy (or null), and `commit` the `--commit` commit's id (null without `--commit` or when nothing changed). `explode --json` prints the same with `source` instead of `serverId` and `connection`.
 - `status --json`: `{ root, source, pulledAt, engineVersion, serverId, connection, counts }`. Without connecting, `connection` says which profile a read would use and whether its password is configured (`{ profile, url, user, source, passwordConfigured }`), or why there is none (`{ problem }`).
 - `diff --json`: `{ clean, serverId, connection, files: [{ path, change }], secretDrift, staleRevisions, notes, patch }`, where `change` is `modified`, `only-in-tree` or `only-on-server` and `patch` is the redacted unified diff.
 - `push --plan-only --json`: `{ target, mode, serverId, connection, changes: [{ kind, op, id, label }], conflicts, serverOnly, notPushed, wouldStop }` (plus `redeploy`, the channel names it would deploy, and `notRedeployed: [{ name, reason }]` with a deploy flag, where `reason` is `not-deployed`, `disabled` or `paused`; and `pause` with `--pause`, as in `channel`'s `channels`). `wouldStop` lists what would refuse a real push with the same flags, such as unconfirmed deletions or conflicts.
 - `channel <action> --plan-only --json`: `{ action, target, serverId, connection, channels: [{ id, name, state, target, change, note? }], wouldStop }`, where `state` is the channel's state now (`STARTED`, `PAUSED`, `STOPPED`, `UNDEPLOYED`, or a transition such as `STARTING`), `target` the state the action leaves it in, and `note` why a channel with `change: false` is skipped.
 - `logs <kind> --json`: see [Logs](#logs) for each kind's document.
 - `connection` in a live command's document is `{ profile, url, user, source, passwordSource, serverId, tlsFingerprint, insecure, envFile }`, never the password. Without `--json`, live commands print the same as one `connection:` line on stderr after verifying the server.
+
+### Drift jobs: `pull --commit`
+
+`pull --commit` (and `explode --commit`) commits what the command changed in the tree to the git repository the tree is in, so a scheduled drift job needs no wrapper script:
+
+```sh
+channelvault pull ./mirth --profile prod --commit
+```
+
+- **Only the tree's own paths.** It stages and commits exactly the changed files under `server/`, `channels/`, `codeTemplates/`, `channelGroups/`, `channelvault.json` and `.gitignore` in `<dir>`. Anything else you have changed or staged in the repository stays out of the commit, and stays staged.
+- **Message.** `pull: <profile, or host:port> <UTC time> (<what changed>)`, such as `pull: prod 2026-12-02T06:00:00Z (2 channels, server configuration changed)`, with the changed channel folders listed in the body; `explode` names the backup file. `--message <text>` replaces it, and needs `--commit` (`[flag-conflict]`).
+- **Nothing changed, no commit.** The command says so and exits 0; under `--json`, `commit` is null.
+- **Refused before anything is fetched or written:** outside a git work tree (`[not-a-repo]`; it never runs `git init`); when those paths have uncommitted, staged or untracked changes, so a local edit is never swept into a drift commit (`[tree-dirty]`, naming them: commit, stash or discard them first); and when git would commit the env file (it exists and isn't ignored, or is tracked) or `.secrets/` (`[env-not-ignored]`). The env file and `.secrets/` are never staged. If the pull itself creates an env file git would commit (a `--dotenv` inside the repository and outside the tree, which the pull doesn't add to `.gitignore`), the tree is written but not committed, with the same reason.
+- **Your git, as configured.** It uses your identity, hooks and signing. A failing hook or signing step fails the command with git's message (`[commit-failed]`); the pulled files stay written and staged, so the next `pull --commit` refuses as `[tree-dirty]` until someone looks.
+- It never pushes, branches or merges: leave those to git.
 
 `pull` and `explode` replace `server/`, `channels/`, `codeTemplates/` and `channelGroups/` in `<dir>`, so they refuse a directory that has any of those but no `channelvault.json`, an unreadable `channelvault.json`, or a `--dotenv` file inside one of those directories. All of this is checked before anything is written.
 

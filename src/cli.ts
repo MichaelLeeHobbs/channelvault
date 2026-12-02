@@ -12,7 +12,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
@@ -36,6 +36,7 @@ import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
   readCredentials, ReasonError, removeCredential, saveProfiles, setCredential, type Profile, type Profiles,
 } from './profiles.js';
+import { changedPaths, commitPaths, describeTreeChange, gitWouldCommit, nearestExisting, workTree } from './git.js';
 import { canonical, isWithin, resolvedPath, samePath } from './paths.js';
 import {
   adoptTarget,
@@ -603,7 +604,15 @@ async function readAllow(root: string): Promise<AllowFile> {
  * placeholders; their values go to the env file, never to the tree. Anything
  * that still looks like a secret stops the write unless --extract-secrets.
  */
-async function writeTree(root: string, fetched: CanonicalConfig, source: string, flags: EnvFlags, envFile: string, serverId?: string): Promise<void> {
+interface TreeWrite {
+  extracted: number;
+  secretsStored: number;
+  envBackup: string | null;
+  /** Lines for stderr, each starting `note:` or `warning:`. */
+  notes: string[];
+}
+
+async function writeTree(root: string, fetched: CanonicalConfig, source: string, flags: EnvFlags, envFile: string, serverId?: string): Promise<TreeWrite> {
   const previousMeta = await preflightTree(root, envFile);
   const env = await loadEnv(envFile);
   const templated = templatize(fetched, await existingTree(root), env);
@@ -653,29 +662,107 @@ async function writeTree(root: string, fetched: CanonicalConfig, source: string,
   });
   // Only a live pull knows the installation; an XML backup's map may be long stale.
   await recordConfigMapBaseline(serverId, configMapBaseline(fetched));
-  if (scan.findings.length > 0) process.stdout.write(`extracted ${scan.findings.length} secret(s) found in values\n`);
-  const updated = Object.keys(envUpdates).length;
-  if (updated > 0) process.stdout.write(`stored ${updated} secret value(s) in ${envFile}\n`);
-  if (backup) process.stdout.write(`previous env file kept as ${backup}\n`);
-  for (const note of templated.notes) process.stderr.write(`note: ${note}\n`);
-  for (const line of formatEchoes(echoes)) process.stderr.write(`${line}\n`);
+  const notes = [...templated.notes.map((n) => `note: ${n}`), ...formatEchoes(echoes)];
   if (existsSync(envFile) && gitWouldCommit(envFile)) {
-    process.stderr.write(`warning: git does not ignore ${envFile}, so its secret values could be committed; add it to .gitignore\n`);
+    notes.push(`warning: git does not ignore ${envFile}, so its secret values could be committed; add it to .gitignore`);
   }
+  return { extracted: scan.findings.length, secretsStored: Object.keys(envUpdates).length, envBackup: backup, notes };
 }
 
 /**
- * True when `file` is inside a git work tree and not ignored there (or is
- * already tracked). Outside a repository, or without git, there is nothing to
- * commit it to.
+ * What `pull`/`explode` print after writing, then --commit's result; under
+ * --json, one document with `extra` first. The write is reported even when
+ * the commit fails, since the tree has changed either way.
  */
-function gitWouldCommit(file: string): boolean {
-  // Its folder may not exist yet (a pull creates it); git answers for a missing path from the nearest folder that exists.
-  const target = path.resolve(file);
-  let dir = path.dirname(target);
-  while (!existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-  const r = spawnSync('git', ['check-ignore', '-q', path.relative(dir, target).split(path.sep).join('/')], { cwd: dir });
-  return r.status === 1;
+function finishTreeWrite(done: TreeWrite, opts: { envFile: string; root: string; verb: string; config: CanonicalConfig; flags: JsonFlags & CommitFlags; extra: Record<string, unknown> }, commit: () => TreeCommit | null): void {
+  const { envFile, root, verb, flags } = opts;
+  const s = summarize(opts.config);
+  if (flags.json) {
+    let made: TreeCommit | null;
+    try { made = flags.commit ? commit() : null; }
+    catch (err) {
+      for (const line of done.notes) process.stderr.write(`${line}\n`);
+      throw err;
+    }
+    writeJson({ ...opts.extra, root, channels: s.channels, codeTemplates: s.codeTemplates, extracted: done.extracted, secretsStored: done.secretsStored, envBackup: done.envBackup, notes: done.notes, commit: made?.id ?? null });
+    return;
+  }
+  if (done.extracted > 0) process.stdout.write(`extracted ${done.extracted} secret(s) found in values\n`);
+  if (done.secretsStored > 0) process.stdout.write(`stored ${done.secretsStored} secret value(s) in ${envFile}\n`);
+  if (done.envBackup) process.stdout.write(`previous env file kept as ${done.envBackup}\n`);
+  for (const line of done.notes) process.stderr.write(`${line}\n`);
+  process.stdout.write(`${verb} ${s.channels} channels, ${s.codeTemplates} code templates -> ${root}\n`);
+  if (!flags.commit) return;
+  const made = commit();
+  process.stdout.write(made ? `committed ${made.id.slice(0, 12)}: ${made.subject}\n` : 'nothing changed in the tree; no commit\n');
+}
+
+// --- pull/explode --commit -------------------------------------------------------
+
+interface CommitFlags {
+  commit?: boolean;
+  message?: string;
+}
+
+interface TreeCommit { id: string; subject: string }
+
+/** Everything `pull` and `explode` may write inside the tree that belongs in git; never the env file or `.secrets/`. */
+const COMMITTED_WRITES = [...MANAGED_DIRS, 'channelvault.json', '.gitignore'];
+
+function addCommitFlags(cmd: Command): Command {
+  return cmd
+    .option('--commit', 'commit exactly what this changed in the tree to git (never the env file or .secrets/)', false)
+    .option('-m, --message <text>', 'the --commit message (default: the source, the UTC time and what changed)');
+}
+
+const listed = (items: string[]) => (items.length > 10 ? [...items.slice(0, 10), `and ${items.length - 10} more`] : items).join(', ');
+
+/** --commit's checks that must pass before anything is fetched or written. */
+function commitPreflight(root: string, flags: CommitFlags): void {
+  if (flags.message !== undefined && !flags.commit) fail('--message needs --commit', 'flag-conflict');
+  if (!flags.commit) return;
+  if (!workTree(root)) fail(`${root} is not inside a git work tree; --commit creates no repository: run \`git init\` first, or drop --commit`, 'not-a-repo');
+  const cwd = nearestExisting(root);
+  const specs = COMMITTED_WRITES.map((item) => path.relative(cwd, path.join(root, item)).split(path.sep).join('/'));
+  const dirty = changedPaths(cwd, specs) ?? fail(`git status failed in ${cwd}`, 'not-a-repo');
+  if (dirty.length > 0) {
+    fail(`uncommitted changes where this command writes, which --commit would put in its commit (paths from the repository root): ${listed(dirty)}; ` +
+      'commit, stash or discard them first. Nothing was written', 'tree-dirty');
+  }
+}
+
+/** The env file and secret history, wherever git would commit them. */
+function committableSecrets(root: string, envFile: string): string[] {
+  const out: string[] = [];
+  if (existsSync(envFile) && gitWouldCommit(envFile)) out.push(envFile);
+  const history = path.join(root, '.secrets');
+  if (existsSync(history) && readdirSync(history).some((name) => gitWouldCommit(path.join(history, name)))) out.push(`${history}${path.sep}`);
+  return out;
+}
+
+function assertSecretsIgnored(root: string, envFile: string, after: boolean): void {
+  const exposed = committableSecrets(root, envFile);
+  if (exposed.length === 0) return;
+  fail(`git does not ignore ${exposed.join(' or ')}, which hold secret values; add them to .gitignore (and \`git rm --cached\` any already committed) before using --commit. ` +
+    (after ? 'The tree was written but not committed' : 'Nothing was written'), 'env-not-ignored');
+}
+
+/** Commit the tree's changed paths; null when nothing changed. A hook or signing failure leaves the files written and staged. */
+function commitTree(root: string, envFile: string, flags: CommitFlags, verb: string, source: string): TreeCommit | null {
+  assertSecretsIgnored(root, envFile, true);
+  const repo = workTree(root) ?? fail(`${root} is no longer inside a git work tree; the tree was written but not committed`, 'not-a-repo');
+  const paths = changedPaths(root, COMMITTED_WRITES) ?? fail('git status failed; the tree was written but not committed', 'commit-failed');
+  if (paths.length === 0) return null;
+  const change = describeTreeChange(paths, repo.prefix);
+  const at = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const subject = flags.message ?? `${verb}: ${source} ${at} (${change.summary})`;
+  const message = flags.message ?? (change.channels.length > 0 ? `${subject}\n\nChannels: ${change.channels.join(', ')}\n` : subject);
+  try {
+    return { id: commitPaths(repo.top, paths, message), subject: subject.split(/\r?\n/)[0]! };
+  } catch (err) {
+    if (err instanceof ReasonError) fail(`${err.message}\nThe tree was written and its changes staged, but not committed`, err.reason);
+    throw err;
+  }
 }
 
 /**
@@ -1149,19 +1236,10 @@ async function scopedPush(
 
 /** After a push the tree's revisions and channelvault.json change; name them, since they belong in the same commit. */
 function printCommitHint(root: string): void {
-  // -z: plain porcelain quotes paths with spaces (most channel names) and escapes non-ASCII.
-  const r = spawnSync('git', ['status', '--porcelain', '-z', '--untracked-files=all', '--', '.'], { cwd: root, encoding: 'utf8' });
-  if (r.status !== 0 || !r.stdout) return;
-  const entries = r.stdout.split('\0');
-  const files: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i]!;
-    if (entry.length < 4) continue;
-    files.push(entry.slice(3));
-    // A rename or copy is followed by its source path.
-    if (entry[0] === 'R' || entry[0] === 'C') i++;
-  }
-  if (files.length === 0) return;
+  let files: string[] | null;
+  try { files = changedPaths(root); }
+  catch { return; }
+  if (!files?.length) return;
   const shown = files.length > 10 ? [...files.slice(0, 10), `and ${files.length - 10} more`] : files;
   process.stdout.write(`commit the refreshed baseline with your change (paths from the repository root): ${shown.join(', ')}\n`);
 }
@@ -1510,18 +1588,21 @@ program
   // Subcommands defined below inherit this.
   .allowExcessArguments(false);
 
-addExtractFlag(addEnvFlag(
+addJsonFlag(addCommitFlags(addExtractFlag(addEnvFlag(
   program
     .command('explode')
     .description('Explode a Mirth backup XML into a working tree')
     .argument('<backup.xml>', 'path to a Mirth backup config XML file')
     .argument('<dir>', 'output working-tree directory'),
-)).action(async (backupPath: string, dir: string, flags: EnvFlags) => {
-  const config = xml.parse(await readFile(backupPath, 'utf8'));
+)))).action(async (backupPath: string, dir: string, flags: EnvFlags & CommitFlags & JsonFlags) => {
   const root = path.resolve(dir);
-  await writeTree(root, config, `file:${path.resolve(backupPath)}`, flags, await envFileFor(root, flags));
-  const s = summarize(config);
-  process.stdout.write(`exploded ${s.channels} channels, ${s.codeTemplates} code templates -> ${root}\n`);
+  commitPreflight(root, flags);
+  const envFile = await envFileFor(root, flags);
+  if (flags.commit) assertSecretsIgnored(root, envFile, false);
+  const config = xml.parse(await readFile(backupPath, 'utf8'));
+  const source = `file:${path.resolve(backupPath)}`;
+  const done = await writeTree(root, config, source, flags, envFile);
+  finishTreeWrite(done, { envFile, root, verb: 'exploded', config, flags, extra: { source } }, () => commitTree(root, envFile, flags, 'explode', path.basename(backupPath)));
 });
 
 addEnvFlag(
@@ -1541,15 +1622,17 @@ addEnvFlag(
     process.stdout.write(`imploded ${root} -> ${path.resolve(outPath)}\n`);
   });
 
-addExtractFlag(addEnvFlag(addConnectionFlags(
+addJsonFlag(addCommitFlags(addExtractFlag(addEnvFlag(addConnectionFlags(
   program
     .command('pull')
     .description('Pull the live server configuration into a working tree')
     .argument('<dir>', 'working-tree directory'),
-))).action(async (dir: string, flags: ConnectionFlags & EnvFlags) => {
+))))).action(async (dir: string, flags: ConnectionFlags & EnvFlags & CommitFlags & JsonFlags) => {
   const root = path.resolve(dir);
+  commitPreflight(root, flags);
   const conn = await selectConnection(root, flags);
   const envFile = await envFileFor(root, flags, conn);
+  if (flags.commit) assertSecretsIgnored(root, envFile, false);
   // Another worktree's pull may be writing the same profile env file.
   if (!isWithin(path.resolve(envFile), root)) await lockAlso(envFile);
   const previous = await preflightTree(root, envFile); // before fetching a whole server for nothing
@@ -1561,16 +1644,16 @@ addExtractFlag(addEnvFlag(addConnectionFlags(
     const config = await client.getServerConfiguration();
     if (await client.getServerId() !== serverId) fail('the installation changed while pulling; nothing was written');
     return { config, serverId };
-  }, { envFile });
+  }, { envFile, quiet: flags.json });
   const envFileExisted = existsSync(envFile);
-  await writeTree(root, config, urlOf(conn), flags, envFile, serverId);
+  const done = await writeTree(root, config, urlOf(conn), flags, envFile, serverId);
   if (conn.profile && !conn.dotenv && !flags.dotenv && !envFileExisted && existsSync(envFile)) {
-    process.stderr.write(`note: profile ${conn.profile} has no env file of its own, so these values are only in ${envFile}, in this checkout; ` +
+    done.notes.push(`note: profile ${conn.profile} has no env file of its own, so these values are only in ${envFile}, in this checkout; ` +
       `other checkouts and worktrees of this tree won't have them. To keep them in one place, run \`channelvault profile set ${conn.profile} --dotenv <absolute path>\` ` +
-      `at a terminal, then move ${envFile} to that path\n`);
+      `at a terminal, then move ${envFile} to that path`);
   }
-  const s = summarize(config);
-  process.stdout.write(`pulled ${s.channels} channels, ${s.codeTemplates} code templates -> ${root}\n`);
+  finishTreeWrite(done, { envFile, root, verb: 'pulled', config, flags, extra: { serverId, connection: connectionJson(conn, serverId, envFile) } },
+    () => commitTree(root, envFile, flags, 'pull', conn.profile ?? `${conn.host}:${conn.port}`));
 });
 
 addJsonFlag(addEnvFlag(addConnectionFlags(
