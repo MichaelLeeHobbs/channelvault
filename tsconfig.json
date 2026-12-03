@@ -16,6 +16,6 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "test"],
+  "include": ["src", "test", "scripts/reason-table.ts"],
   "exclude": ["node_modules", "dist"]
 }

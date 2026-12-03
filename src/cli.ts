@@ -89,6 +89,7 @@ import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, d
 import { addExamples } from './helpExamples.js';
 import { readJson } from './json.js';
 import type { ReasonCode } from './reasons.js';
+import { shellArgument } from './shell.js';
 import { AGENTS_SECTION, agentsSection, claudeSettings, guideUrl, mergeSection } from './agents.js';
 import { cliCommand, initFolders, relativeTree, writeJsonIfAbsent } from './init.js';
 import { treeArg, VSCODE_SETTINGS, vscodeTasks } from './vscode.js';
@@ -320,11 +321,6 @@ async function backupBeforePush(client: MirthClientExt, conn: Connection, flags:
   say(`backed up the server to ${file} (undo with: ${undo})\n`);
   printUndoLimits(conn, flags);
   return { file, undo };
-}
-
-/** Literal arguments for the user's shell; never include a connection password. */
-function shellArgument(value: string): string {
-  return process.platform === 'win32' ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /** The options that reach `conn` again, shell-quoted; never the password. */
@@ -2762,18 +2758,27 @@ addJsonFlag(
 ).action(async (dir: string, flags: JsonFlags & { workspace?: string; file: string; claudeSettings: boolean; force?: boolean }) => {
   const { root, workspace } = initFolders(dir, flags.workspace, 'the instructions can only name a tree in the repository agents start in');
   const agentsFile = path.resolve(workspace, flags.file);
+  if (!isWithin(agentsFile, workspace) || samePath(agentsFile, workspace)) fail(`--file ${flags.file} is not a file inside the workspace ${workspace}`, 'file-outside-workspace');
+  if (existsSync(agentsFile) && statSync(agentsFile).isDirectory()) fail(`${agentsFile} is a folder; --file names the instructions file`, 'file-outside-workspace');
   const command = await cliCommand(workspace);
   const section = agentsSection({ tree: relativeTree(workspace, root), command, version: VERSION });
-  const existing = existsSync(agentsFile) ? await readFile(agentsFile, 'utf8') : null;
+  // Through a link (CLAUDE.md -> AGENTS.md is common), so the link stays a link.
+  const target = existsSync(agentsFile) ? await canonical(agentsFile) : agentsFile;
+  const existing = existsSync(target) ? await readFile(target, 'utf8') : null;
   const merged = mergeSection(existing, section, AGENTS_SECTION, flags.force === true, agentsFile);
   const settingsFile = flags.claudeSettings ? path.join(workspace, '.claude', 'settings.json') : null;
   const settings = claudeSettings(command);
-  await mkdir(path.dirname(agentsFile), { recursive: true });
-  await writeFile(agentsFile, merged.text, { encoding: 'utf8', flag: existing === null ? 'wx' : 'w' });
+  // Settings first: once the section is written a plain rerun is [file-exists], so a failure must come before it.
   const settingsWritten = settingsFile ? await writeJsonIfAbsent(settingsFile, settings) : false;
+  await mkdir(path.dirname(target), { recursive: true });
+  await writePrivate(target, merged.text, existing === null ? 0o666 : statSync(target).mode & 0o777);
   const guide = guideUrl(VERSION);
   if (flags.json) {
-    writeJson({ agentsFile, section: merged.action, settingsFile, settingsWritten, command: command.join(' '), guide });
+    writeJson({
+      agentsFile, section: merged.action, settingsFile, settingsWritten,
+      ...(settingsFile && !settingsWritten ? { permissionsToMerge: settings.permissions } : {}),
+      command: command.join(' '), guide,
+    });
     return;
   }
   process.stdout.write(`${merged.action === 'created' ? 'wrote' : merged.action === 'appended' ? 'added a channelvault section to' : 'replaced the channelvault section in'} ${agentsFile}\n`);

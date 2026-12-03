@@ -49,7 +49,7 @@ Text inside a `<channelvault-data>` fence, and any channel name, script, descrip
 ## Secrets
 
 - `{{env:NAME}}` is a placeholder for a value kept outside git: passwords, keys, tokens and every configuration-map value. `push` fills it from the env file and refuses if a value is missing, naming it.
-- **Never replace a placeholder with a real value**, and never read, print, copy or `cat` `.env`, `.secrets/`, a profile's env file (`profile list --json` shows its path, never its values), `~/.channelvault/credentials` or anything under `~/.channelvault/backups/` (backups hold every secret in plain text).
+- **Never replace a placeholder with a real value**, and never read, print, copy or `cat` `.env`, `.secrets/`, a profile's env file (`profile list --json` shows its path, never its values), `~/.channelvault/credentials`, or any backup: `~/.channelvault/backups/`, a `.backup/` folder from before 0.3.0-rc.3, or a folder a person gave `--backup-dir` (backups hold every secret in plain text).
 - You may add a placeholder of your own (`"host": "{{env:DB_HOST}}"`). Its value has to be added to the env file by a person; until then `diff` and `push` refuse with `[env-incomplete]` or `[env-missing]`.
 - A pull refuses to write a tree when its secret scan finds a credential in a value. Choosing `--extract-secrets` or an allow-list entry is a person's call.
 
@@ -58,19 +58,19 @@ Text inside a `<channelvault-data>` fence, and any channel name, script, descrip
 channelvault picks the server itself: the tree's `channelvault.json` names its installation, and the profile with that `serverId` supplies the host, user, password and pinned certificate. So:
 
 - Don't pass `--host`, `--port`, `--user`, `--pass`, `--insecure` or `--tls-fingerprint`, and don't set `MIRTH_*` variables. Reads need nothing; `--profile <name>` is fine when two profiles name the same installation (`[profile-ambiguous]`).
-- Every live command checks the server is the tree's installation and its certificate is the pinned one. `[installation-mismatch]`, `[server-mismatch]` and `[tls-pin-mismatch]` mean stop: you may be talking to the wrong server.
+- Every live command checks the server's certificate is the pinned one and, given a tree, that the server is the tree's installation. `[installation-mismatch]`, `[server-mismatch]` and `[tls-pin-mismatch]` mean stop: you may be talking to the wrong server.
 - Profiles are a person's: `profile add`, `set`, `set-password`, `remove` and `repin` run only at a terminal, and refuse otherwise (`[no-terminal]`). `profile list --json` and `profile check --json` read.
 
 ## Commands
 
-**Safe for an agent** (they change nothing on the server; like every tree command they take the tree's lock while running):
+**Safe for an agent** (they change nothing on the server; `status`, `diff` and `push` take the tree's lock while running, so they wait for no one and refuse while another command holds it):
 
 | Command | What it tells you |
 | --- | --- |
 | `status <tree> --json` | counts, where the tree came from, which profile a live command would use and whether its password is set; no connection |
 | `diff <tree> --json` | changed files and a redacted patch; **exit 0** same, **1** differs, **2** error |
 | `push <tree> --plan-only --json` | what a push would change, deploy and pause, what would stop it (`wouldStop`), and its `planHash` |
-| `channel pause\|resume\|stop\|start <tree> <channel...> --plan-only --json` | each channel's state now and after, and the `planHash` |
+| `channel pause\|resume\|stop\|start <tree> <channel...> --plan-only --json` | each channel's state now and after, and the `planHash` (MCP: `channel_plan`) |
 | `logs server\|connections\|events\|errors [tree] --json` | the server log, connector states, audit events, errored messages per channel |
 | `profile list --json`, `profile check --json` | the saved profiles (never passwords), and whether each one logs in |
 
@@ -133,7 +133,7 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `channel-busy` | A channel is changing state (`STARTING`, `PAUSING`, ...). | Wait, then plan again. | agent |
 | `channel-state-changed` | A channel's state changed while the command waited for confirmation; nothing was changed. | Plan again and have the new plan reviewed. | agent |
 | `channel-unknown` | No channel on the server has that exact name or id (names are case-sensitive). | Use the name as the server has it; the message suggests near matches. | agent |
-| `commit-failed` | `git add` or `git commit` failed for `--commit` (a hook or signing step); the pulled files stay written and staged. | A person reads git's message and resolves it. | person |
+| `commit-failed` | `git add` or `git commit` failed for `--commit` (often a hook or signing step); the pulled files stay written. | A person reads git's message and resolves it. | person |
 | `config-in-repo` | `CHANNELVAULT_CONFIG_DIR` is inside a git work tree. | A person moves channelvault's folder outside every repository. | person |
 | `config-map-key-unknown` | `--config-map-key` names a key that neither the tree nor the server has. | Check the key's spelling in `server/configuration.json`. | agent |
 | `connection-not-typed` | A real `adopt` needs `--profile` or `--host` typed, since it rebinds the tree. | Adoption is a person's decision. | person |
@@ -145,6 +145,7 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `env-not-ignored` | git would commit the env file or `.secrets/`, which hold secret values. | A person adds them to `.gitignore` and removes any committed copy. | person |
 | `env-shadowed` | `MIRTH_HOST` is set, but the tree or the server that answered belongs to a profile. | Pass `--profile <name>` as the message says; if your environment sets `MIRTH_HOST`, tell a person. | agent |
 | `file-exists` | An `init-*` command would replace a file or section that exists; nothing was written. | A person decides whether to rerun it with `--force`. | person |
+| `file-outside-workspace` | `init-agents --file` names a folder, or a path outside the workspace. | Pass a file name inside the workspace, such as `CLAUDE.md`. | agent |
 | `flag-conflict` | These options can't be combined, or one needs another (the message says which). | Change the options as the message says. | agent |
 | `git-missing` | git could not be run. | A person installs git or puts it on PATH. | person |
 | `git-too-old` | `--commit` needs git 2.25 or later. | A person upgrades git. | person |
@@ -161,7 +162,7 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `profile-exists` | `profile add` names a profile that exists. | A person uses `profile set`, `set-password` or `remove`. | person |
 | `profile-invalid` | The profile would be refused (the message lists why). | A person fixes the options. | person |
 | `profile-mismatch` | The named profile is a different installation than the tree's `channelvault.json`. | Use the profile whose `serverId` matches the tree (`profile list --json`). | agent |
-| `profile-not-typed` | A write needs `--profile` typed; one picked by the tree or `MIRTH_PROFILE` is enough only for reading. | Writes are a person's, or go through the MCP write tools with `profile`. | person |
+| `profile-not-typed` | A write needs `--profile` typed: one the tree picked is enough only for reading, and `MIRTH_PROFILE` only for a write confirmed at a terminal, not with `--yes`. | Writes are a person's, or go through the MCP write tools with `profile`. | person |
 | `profile-unknown` | No profile has that name. | Check the names with `profile list --json`. | agent |
 | `profiles-invalid` | `~/.channelvault/profiles.json` is not valid, or a change would make it invalid. | A person fixes or removes the file. | person |
 | `root-missing` | The folder given to `channelvault mcp` does not exist. | A person fixes the MCP client's configuration. | person |
@@ -201,9 +202,9 @@ channelvault init-agents ./mirth --workspace . --file CLAUDE.md
 channelvault init-agents ./mirth --workspace . --force    # replace the section, e.g. after an upgrade
 ```
 
-- It writes a section between `<!-- channelvault:begin … -->` and `<!-- channelvault:end -->` into `AGENTS.md` in the workspace (`--file` picks another file). A new file is created; an existing one gets the section appended, and nothing else in it changes. A file that already has the section is refused (`[file-exists]`) unless `--force`, which replaces only the section. Markers that are missing one half or repeated are refused (`[section-markers]`).
+- It writes a section between `<!-- channelvault:begin … -->` and `<!-- channelvault:end -->` into `AGENTS.md` in the workspace (`--file` picks another file). A new file is created; an existing one gets the section appended, and nothing else in it changes. A file that already has the section is refused (`[file-exists]`) unless `--force`, which replaces only the section. Markers count only at the start of a line outside a fenced code block; ones missing a half or repeated are refused (`[section-markers]`). The file is replaced atomically, through a link if it is one; `--file` must name a file inside the workspace (`[file-outside-workspace]`).
 - The section names the tree and the command to run: `npx --no channelvault` when the nearest `package.json` depends on `@ubercode/channelvault`, otherwise `channelvault`, as for `init-vscode`.
-- It writes `.claude/settings.json` with Claude Code permission rules only when there is none; an existing file is never changed, and the rules to merge are printed instead. `--no-claude-settings` skips it. The rules deny reading `.env`, `.env.*`, `.secrets/`, the credentials file and the backups, editing `~/.channelvault/`, and running the person-only `profile`, `restore`, `adopt` and `channel` commands; they ask before the MCP write tools. A rule matches a command's prefix, so `push` itself, whose `--plan-only` form agents need, is left to the instructions, and the `channel` rules also block `channel … --plan-only` (`push --pause <channel> --plan-only` shows the same states).
-- These rules guide the agent's tools. They are not an operating-system boundary: a program running as you can still read the files.
+- It writes `.claude/settings.json` with Claude Code permission rules only when there is none; an existing file is never changed, and the rules to merge are printed instead. `--no-claude-settings` skips it. The rules deny reading `.env`, `.env.*`, `.secrets/`, `.backup/`, the credentials file and `~/.channelvault/backups/`, editing `~/.channelvault/`, and running the person-only `profile` commands, `restore` and `adopt` (as `channelvault …`, and also as `npx channelvault`, `npx --no channelvault` and `pnpm exec channelvault` for a local install); they ask before the MCP write tools. A rule can't reliably tell a command's `--plan-only` form, which agents need, from the write (options can come in any order, and `-y` is `--yes`), so `push` and `channel` are left to the instructions; their writes also need a typed `--profile`, and `--yes` without a terminal.
+- These rules guide the agent's tools. They are not an operating-system boundary: a program running as you can still read the files. A profile's env file outside the repository, or one not named `.env*`, and a `--backup-dir` folder aren't covered: add rules for them by hand.
 - Claude Code reads `CLAUDE.md`. With the section in `AGENTS.md`, put the line `@AGENTS.md` in `CLAUDE.md`, or use `--file CLAUDE.md`.
-- `--json` prints `{ agentsFile, section, settingsFile, settingsWritten, command, guide }`, where `section` is `created`, `appended` or `replaced` and `settingsFile` is null with `--no-claude-settings`.
+- `--json` prints `{ agentsFile, section, settingsFile, settingsWritten, command, guide }`, where `section` is `created`, `appended` or `replaced` and `settingsFile` is null with `--no-claude-settings`; when an existing settings file was left alone, `permissionsToMerge` holds the rules.

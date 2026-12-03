@@ -91,6 +91,40 @@ describe('init-agents', () => {
     expect(existsSync(agentsFile(tree))).toBe(false);
   });
 
+  it('refuses a --file outside the workspace, or a folder, and writes nothing', async () => {
+    const outside = await run(['init-agents', tree, '--file', '../AGENTS.md']);
+    expect(outside.status).toBe(1);
+    expect(outside.stderr).toContain('error: [file-outside-workspace]');
+    expect(existsSync(agentsFile())).toBe(false);
+    await mkdir(path.join(tree, 'docs'), { recursive: true });
+    const folder = await run(['init-agents', tree, '--file', 'docs']);
+    expect(folder.stderr).toContain('error: [file-outside-workspace]');
+  });
+
+  it('reports the rules to merge in --json when settings.json exists', async () => {
+    await mkdir(path.dirname(settingsFile()), { recursive: true });
+    await writeFile(settingsFile(), '{}');
+    const r = await run(['init-agents', tree, '--workspace', dir, '--json']);
+    expect(JSON.parse(r.stdout)).toMatchObject({ settingsWritten: false, permissionsToMerge: { deny: expect.arrayContaining(['Read(**/.env)']) } });
+  });
+
+  it('writes nothing to AGENTS.md when the settings file can\'t be written, so a plain rerun still works', async () => {
+    await writeFile(path.join(dir, '.claude'), 'a file where the folder should be');
+    const r = await run(['init-agents', tree, '--workspace', dir]);
+    expect(r.status).toBe(1);
+    expect(existsSync(agentsFile())).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('updates the file a CLAUDE.md link points to, and keeps the link', async () => {
+    const { lstat, symlink } = await import('node:fs/promises');
+    await writeFile(agentsFile(), '# Repo\n');
+    await symlink('AGENTS.md', path.join(dir, 'CLAUDE.md'));
+    const r = await run(['init-agents', tree, '--workspace', dir, '--file', 'CLAUDE.md', '--no-claude-settings']);
+    expect(r.status, r.stderr).toBe(0);
+    expect((await lstat(path.join(dir, 'CLAUDE.md'))).isSymbolicLink()).toBe(true);
+    expect(await readFile(agentsFile(), 'utf8')).toContain('<!-- channelvault:begin');
+  });
+
   it('refuses damaged markers and leaves the file alone', async () => {
     await writeFile(agentsFile(), '# Repo\n<!-- channelvault:begin -->\nhalf a section\n');
     const r = await run(['init-agents', tree, '--workspace', dir, '--force']);

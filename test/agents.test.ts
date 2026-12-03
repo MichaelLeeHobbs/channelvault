@@ -42,6 +42,12 @@ describe('agentsSection', () => {
     expect(local).toContain('node_modules/@ubercode/channelvault/docs/agents.md');
   });
 
+  it('quotes a tree path with a space, so each command stays one argument per word', () => {
+    const spaced = agentsSection({ tree: 'my mirth', command: ['channelvault'], version: '1.2.3' });
+    expect(spaced).toContain("`channelvault diff 'my mirth' --json`");
+    expect(spaced).not.toContain('diff my mirth');
+  });
+
   it('never suggests passing a password, --yes or --force', () => {
     const commands = [...section.matchAll(/`channelvault ([^`]+)`/g)].map(m => m[1]!);
     expect(commands.filter(c => /--(pass|yes|force|allow-deletes|no-backup)\b/.test(c))).toEqual([]);
@@ -83,19 +89,38 @@ describe('mergeSection', () => {
   it('ignores a marker quoted mid-line', () => {
     expect(merge('See `<!-- channelvault:begin -->` in the docs.\n').action).toBe('appended');
   });
+
+  it('ignores markers inside a fenced code block, so --force never replaces a person\'s example', () => {
+    const example = '# Repo\n\n````md\n<!-- channelvault:begin -->\nexample\n```\nstill fenced\n```\n<!-- channelvault:end -->\n````\n';
+    expect(merge(example).text).toBe(`${example}\n${section}`);
+    const withSection = `${example}\n${section}`;
+    expect(merge(withSection, true).text).toBe(withSection);
+  });
+
+  it('finds a section behind a byte-order mark, and keeps the mark', () => {
+    const { text, action } = merge(`\uFEFF${section.replace('## Mirth configuration', '## Old')}`, true);
+    expect(action).toBe('replaced');
+    expect(text).toBe(`\uFEFF${section}`);
+  });
 });
 
 describe('claudeSettings', () => {
-  it('denies only commands that exist, for both the global and the local command', () => {
+  it('denies only commands that exist, for the global command and every way to run a local install', () => {
     const rules = claudeSettings(['npx', '--no', 'channelvault']).permissions.deny.filter(r => r.startsWith('Bash('));
-    expect(rules.some(r => r.startsWith('Bash(npx --no channelvault restore'))).toBe(true);
+    for (const prefix of ['channelvault', 'npx channelvault', 'npx --no channelvault', 'pnpm exec channelvault']) {
+      expect(rules).toContain(`Bash(${prefix} restore:*)`);
+    }
     for (const rule of rules) {
-      const words = rule.slice('Bash('.length, -':*)'.length).replace(/^npx --no /, '').split(' ').slice(1);
+      const words = rule.slice('Bash('.length, -':*)'.length).replace(/^.*?channelvault /, '').split(' ');
       expect(() => parseArgs(program, [...words, '--help'])).toThrow(/help/);
     }
   });
 
-  it('never denies push, whose --plan-only form an agent needs', () => {
-    expect(claudeSettings(['channelvault']).permissions.deny.filter(r => r.includes(' push'))).toEqual([]);
+  it('never denies push or channel, whose --plan-only forms an agent needs', () => {
+    expect(claudeSettings(['channelvault']).permissions.deny.filter(r => / (push|channel)\b/.test(r))).toEqual([]);
+  });
+
+  it('denies reading every backup location, the pre-rc.3 .backup/ folder included', () => {
+    expect(claudeSettings(['channelvault']).permissions.deny).toEqual(expect.arrayContaining(['Read(**/.backup/**)', 'Read(~/.channelvault/backups/**)']));
   });
 });

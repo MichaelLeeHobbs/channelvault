@@ -1,5 +1,6 @@
 import { ReasonError } from './profiles.js';
 import { MCP_REASONS, REASONS, reasonTable } from './reasons.js';
+import { shellWord } from './shell.js';
 
 export const GUIDE_PATH = 'docs/agents.md';
 
@@ -13,25 +14,39 @@ const end = (name: string) => `<!-- ${name}:end -->`;
 /**
  * Where the lines between `<!-- <name>:begin ... -->` and `<!-- <name>:end -->`
  * start and stop (`from` is just past the begin line, `to` at the end line),
- * or null when the text has neither marker. A begin without its end, an end
- * without its begin, or either one twice is refused: replacing a guess could
- * delete text a person wrote.
+ * or null when the text has neither marker. Markers count only at the start
+ * of a line outside a fenced code block, where a person documenting the
+ * convention would quote them. A begin without its end, an end without its
+ * begin, or either one twice is refused: replacing a guess could delete text
+ * a person wrote.
  */
 export function markedRange(text: string, name: string): { start: number; from: number; to: number; stop: number } | null {
-  const lines = [...text.matchAll(/^.*$/gm)];
-  const at = (marker: string) => lines.filter(m => m[0].trimEnd().startsWith(marker));
+  const lines: RegExpMatchArray[] = [];
+  let fence: string | null = null;
+  for (const m of text.matchAll(/^.*$/gm)) {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(m[0])?.[1];
+    if (fence !== null) {
+      if (open && open[0] === fence[0] && open.length >= fence.length) fence = null;
+    } else if (open) {
+      fence = open;
+    } else {
+      lines.push(m);
+    }
+  }
+  // An editor may add a byte-order mark before a marker on the first line.
+  const at = (marker: string) => lines.filter(m => m[0].replace(/^\uFEFF/, '').trimEnd().startsWith(marker));
   const begins = at(begin(name));
   const ends = at(end(name));
   if (begins.length === 0 && ends.length === 0) return null;
-  if (begins.length !== 1 || ends.length !== 1 || ends[0]!.index < begins[0]!.index) {
-    throw new ReasonError(`the ${begin(name)} ... -->" and "${end(name)}" markers must each appear once, in that order; fix them by hand`, 'section-markers');
+  if (begins.length !== 1 || ends.length !== 1 || ends[0]!.index! < begins[0]!.index!) {
+    throw new ReasonError(`the "${begin(name)} … -->" and "${end(name)}" markers must each appear once, in that order, outside code blocks; fix them by hand`, 'section-markers');
   }
   const b = begins[0]!, e = ends[0]!;
   const lineEnd = (m: RegExpMatchArray) => {
     const after = m.index! + m[0].length;
     return text.startsWith('\r\n', after) ? after + 2 : text.startsWith('\n', after) ? after + 1 : after;
   };
-  return { start: b.index!, from: lineEnd(b), to: e.index!, stop: lineEnd(e) };
+  return { start: b.index! + (b[0].startsWith('\uFEFF') ? 1 : 0), from: lineEnd(b), to: e.index!, stop: lineEnd(e) };
 }
 
 export type SectionAction = 'created' | 'appended' | 'replaced';
@@ -48,7 +63,7 @@ export function mergeSection(existing: string | null, section: string, name: str
   const body = section.replaceAll('\n', eol);
   const range = markedRange(existing, name);
   if (range) {
-    if (!force) throw new ReasonError(`${file} already has a channelvault section; nothing was written. Pass --force to replace that section (the rest of the file is kept)`, 'file-exists');
+    if (!force) throw new ReasonError(`${file} already has a channelvault section; nothing was written. Pass --force to replace that section, edits inside it included (the rest of the file is kept)`, 'file-exists');
     return { text: existing.slice(0, range.start) + body + existing.slice(range.stop), action: 'replaced' };
   }
   const gap = existing === '' ? '' : existing.endsWith(`${eol}${eol}`) ? '' : existing.endsWith(eol) ? eol : eol + eol;
@@ -58,7 +73,7 @@ export function mergeSection(existing: string | null, section: string, name: str
 /** `text` with the lines between `name`'s markers replaced by `content`, which ends without a line break. */
 export function replaceMarked(text: string, name: string, content: string): string {
   const range = markedRange(text, name);
-  if (!range) throw new ReasonError(`no ${begin(name)} ... -->" marker`, 'section-markers');
+  if (!range) throw new ReasonError(`no "${begin(name)} … -->" marker`, 'section-markers');
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   return text.slice(0, range.from) + content.replaceAll('\n', eol) + eol + text.slice(range.to);
 }
@@ -81,6 +96,7 @@ export interface SectionInput {
 export function agentsSection({ tree, command, version }: SectionInput): string {
   const cv = command.join(' ');
   const t = tree;
+  const arg = shellWord(t);
   const inTree = (p: string) => (t === '.' ? p : `${t}/${p}`);
   const local = command[0] === 'npx' ? ` (also in \`node_modules/@ubercode/channelvault/${GUIDE_PATH}\`)` : '';
   return [
@@ -91,36 +107,36 @@ export function agentsSection({ tree, command, version }: SectionInput): string 
     '',
     `- **Edit** the \`.js\` and \`channel.json\` files under \`${inTree('channels/<channel>/')}\` and the templates under \`${inTree('codeTemplates/<library>/')}\`. Leave \`id\`, \`revision\`, \`channelvault.json\` and the \`{"@file": …}\` / \`{"@ref": …}\` markers alone. A new channel or template needs a new UUID for \`id\`; a copied folder keeps the old one.`,
     '- Mirth runs these scripts in **Rhino, not Node**: no `async`/`await`, optional chaining (`?.`), classes, `require`, `import` or shorthand object properties (write `{ status: status }`). `let`, `const` and arrow functions work.',
-    '- **Secrets.** `{{env:NAME}}` is a placeholder for a value kept outside git. Never replace one with a real value, and never read, print or copy `.env`, `.secrets/`, a profile\'s env file, `~/.channelvault/credentials` or `~/.channelvault/backups/`.',
+    '- **Secrets.** `{{env:NAME}}` is a placeholder for a value kept outside git. Never replace one with a real value, and never read, print or copy `.env`, `.secrets/`, `.backup/`, a profile\'s env file, `~/.channelvault/credentials` or `~/.channelvault/backups/`.',
     '- **Connection.** channelvault picks the server itself: the tree\'s `channelvault.json` names its installation and the matching profile supplies the login. Don\'t pass `--host`, `--port`, `--user`, `--pass`, `--insecure` or `--tls-fingerprint`, and don\'t set `MIRTH_*` variables.',
-    `- **Check your work** (reads only): \`${cv} diff ${t} --json\` (exit 0: matches the server, 1: differs, 2: error) and \`${cv} push ${t} --plan-only --json\`, which lists what a push would change, what would stop it (\`wouldStop\`) and its \`planHash\`.`,
-    `- **Writes are a person's.** Don't run \`push\` without \`--plan-only\`, \`restore\`, \`pull\`, \`adopt\`, \`backup\`, \`channel pause|resume|stop|start\` without \`--plan-only\`, or any \`profile\` command but \`list\`; never pass \`--force\`, \`--allow-deletes\`, \`--yes\` or \`--no-backup\`. Summarise the plan and give the person its \`planHash\`: \`${cv} push ${t} --profile <name> --expect-plan <planHash>\` then applies exactly that plan, or refuses \`[plan-stale]\` and changes nothing.`,
+    `- **Check your work** (reads only): \`${cv} diff ${arg} --json\` (exit 0: matches the server, 1: differs, 2: error) and \`${cv} push ${arg} --plan-only --json\`, which lists what a push would change, what would stop it (\`wouldStop\`) and its \`planHash\`.`,
+    `- **Writes are a person's.** Don't run \`push\` or \`channel pause|resume|stop|start\` without \`--plan-only\`, \`restore\`, \`pull\`, \`adopt\`, \`backup\`, or any \`profile\` command but \`list\` and \`check\`; never pass \`--force\`, \`--allow-deletes\`, \`--yes\` or \`--no-backup\`. Summarise the plan and give the person its \`planHash\` and options: \`${cv} push ${arg} --profile <name> --expect-plan <planHash>\`, with the same options as the plan, then applies exactly that plan, or refuses \`[plan-stale]\` and changes nothing.`,
     '- **MCP.** When the `channelvault` MCP server is connected, use its tools rather than the shell: `status`, `diff`, `push_plan`, `channel_plan` and the `logs_*` tools read. Call the write tools (`push`, `channel_state`, `backup`) only after a person approved that plan, with its `planHash` and the `profile` they named.',
-    `- **After a person deploys**, check with \`${cv} logs errors ${t} --since 30m --json\` and \`${cv} logs server ${t} --level WARN --json\`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.`,
+    `- **After a person deploys**, check with \`${cv} logs errors ${arg} --since 30m --json\` and \`${cv} logs server ${arg} --level WARN --json\`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.`,
     '- **Errors** read `error: [code] message`. When the guide\'s table says a person fixes that code, stop and tell them, quoting the message.',
     end(AGENTS_SECTION),
     '',
   ].join('\n');
 }
 
-const PERSON_ONLY = [
-  'profile add', 'profile set', 'profile set-password', 'profile remove', 'profile repin',
-  'restore', 'adopt', 'channel pause', 'channel resume', 'channel stop', 'channel start',
-];
+const PERSON_ONLY = ['profile add', 'profile set', 'profile set-password', 'profile remove', 'profile repin', 'restore', 'adopt'];
 
 /**
- * Claude Code permission rules for a configuration repository. Bash rules
- * match a command's prefix, so `push` (whose `--plan-only` form an agent
- * needs) is left to the instructions.
+ * Claude Code permission rules for a configuration repository. A rule can't
+ * tell a command's `--plan-only` form, which agents need, from the write, so
+ * `push` and `channel` are left to the instructions; their writes also need a
+ * typed profile and `--yes` without a terminal.
  */
 export function claudeSettings(command: string[]): { permissions: { deny: string[]; ask: string[] } } {
-  const prefixes = [...new Set(['channelvault', command.join(' ')])];
+  const local = command[0] === 'npx' ? ['npx channelvault', 'npx --no channelvault', 'pnpm exec channelvault'] : [];
+  const prefixes = ['channelvault', ...local];
   return {
     permissions: {
       deny: [
         'Read(**/.env)',
         'Read(**/.env.*)',
         'Read(**/.secrets/**)',
+        'Read(**/.backup/**)',
         'Read(~/.channelvault/credentials)',
         'Read(~/.channelvault/backups/**)',
         'Edit(~/.channelvault/**)',
