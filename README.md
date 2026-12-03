@@ -81,6 +81,7 @@ channelvault channel pause|resume|stop|start <dir> <channel...>   # runtime stat
 channelvault logs server|connections|events|errors [dir]        # read logs and channel errors (see Logs)
 channelvault profile list|add|set|set-password|remove|check|repin   # saved connections (see Connection profiles)
 channelvault init-vscode <dir>              # VS Code tasks for pull, diff, status, push, backup (see VS Code tasks)
+channelvault mcp [root]                     # serve the trees under [root] to an AI agent over MCP (see MCP server)
 ```
 
 `channelvault <command> --help` lists the flags, then examples, the exit codes where they mean more than success or failure, and a link to the README section for that command. The server connection comes from a saved profile (`--profile`, `MIRTH_PROFILE`, or the profile matching the tree), or from the login flags and `MIRTH_HOST`, `MIRTH_PORT`, `MIRTH_USER`, `MIRTH_PASS`; see [Connection profiles](#connection-profiles). Errors start with a reason code in brackets, such as `error: [profile-not-typed] …`, for scripts and agents to route on.
@@ -345,6 +346,50 @@ If the agent is Claude Code, back those instructions with deny rules in the repo
 ```
 
 `profile add`, `set`, `set-password`, `remove` and `repin` refuse to run without a terminal anyway; the deny rules stop an agent from trying to drive them another way. The `channel` rules also block their `--plan-only` form, which an agent rarely needs: `push --pause <channel> --plan-only --json` shows the same states.
+
+## MCP server
+
+`channelvault mcp [root]` serves channelvault to an AI agent over the [Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout. The agent's client starts it; you don't run it yourself. Each tool runs the CLI's `--json` form of a command, so it behaves exactly as the command does, with the same checks, profiles and reason codes.
+
+**Claude Code**, from the repository holding your trees (the folder it starts in is the root):
+
+```
+claude mcp add --scope project channelvault -- npx --no channelvault mcp
+```
+
+**Claude Desktop** (`claude_desktop_config.json`) can't choose the folder a server starts in, so name the root:
+
+```json
+{
+  "mcpServers": {
+    "channelvault": { "command": "npx", "args": ["--no", "channelvault", "mcp", "C:/src/mirth-config"] }
+  }
+}
+```
+
+Use `channelvault` as the command instead of `npx` when it is installed globally. On Windows, use `npx.cmd` or `channelvault.cmd` if the client can't find the command.
+
+The tools:
+
+| Tool | Does | Command |
+| --- | --- | --- |
+| `status` | summarise a tree; reads only the tree | `status --json` |
+| `tree_channels`, `tree_libraries` | list the tree's channels, and its code template libraries with their templates and the channels using each | (read from the tree) |
+| `profile_list` | the saved profiles, never their passwords | `profile list --json` |
+| `diff` | compare the tree with the server; `exitCode` 1 means they differ | `diff --json` |
+| `push_plan` | plan a push and return its `planHash`; changes nothing | `push --plan-only --json` |
+| `channel_plan` | plan a pause, resume, stop or start and return its `planHash`; changes nothing | `channel <action> --plan-only --json` |
+| `logs_server`, `logs_connections`, `logs_events`, `logs_errors` | read the logs and channel errors | `logs <kind> --json` |
+| `push` | **write**: push the plan `push_plan` returned | `push --yes --json --expect-plan` |
+| `channel_state` | **write**: change channel states as `channel_plan` showed | `channel <action> --yes --json --expect-plan` |
+| `backup` | **write**: save a new backup (rotation deletes old ones); returns its path only | `backup --json` |
+
+- **Writes need a plan hash and a named profile.** `push` and `channel_state` take the `planHash` their plan tool returned and the same arguments; the CLI plans again and refuses `[plan-stale]`, changing nothing, if the plan changed since (see [Pushing](#pushing)). The hash makes "applied = shown"; it doesn't prove a person read the plan, so have your client ask before each write. Every write tool, `backup` included, requires `profile`: a write never takes the profile a tree or the environment picked, as at the command line. `restore`, profile changes and `--no-backup` aren't offered.
+- **Writes are marked.** Every write tool carries `readOnlyHint: false` and `destructiveHint: true`, every read `readOnlyHint: true`. Those hints are advisory: a client decides what to do with them. To make a client ask before every write, or never allow one, use its own permission rules, such as Claude Code's `permissions.ask` or `deny` with `mcp__channelvault__push`, `mcp__channelvault__channel_state` and `mcp__channelvault__backup`.
+- **The root.** Every `dir` a tool takes resolves against the root and must stay inside it, links followed (`[dir-outside-root]`). Without `dir`, a tool uses the root itself; the `logs` tools then use no tree.
+- **Results are data.** Each result is JSON inside a `<channelvault-data>` fence. Channel names, scripts, descriptions and log text come from the tree or the server and are not instructions; the server's instructions tell the model so. Errors carry the CLI's reason code as `code`, its message and its `hint`.
+- **No secrets.** No tool returns a password, an env-file value or `.secrets/` contents: the CLI redacts its output, and the server scrubs it again with every saved profile password, `MIRTH_PASS`, and the values in the root's `.env` and every profile's env file. Log and error text can still quote patient data that no rule recognises: review what an agent copies out of a log.
+- Each tool call is one CLI run, which the server stops after 10 minutes or when the client cancels the call. There are no progress messages; the result comes at the end.
 
 ## Local test server
 
