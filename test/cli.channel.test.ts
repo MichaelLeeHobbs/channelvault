@@ -137,9 +137,9 @@ describe('channel pause|resume|stop|start', () => {
     expect(stateWrites()).toEqual([]);
   });
 
-  it('needs --yes without a terminal, and --plan-only for --json', async () => {
+  it('needs --yes without a terminal, and --plan-only or --yes for --json', async () => {
     expect((await run('channel', 'pause', tree, 'Router')).stderr).toContain('no terminal to confirm on');
-    expect((await run('channel', 'pause', tree, 'Router', '--json', '--yes')).stderr).toContain('--json needs --plan-only');
+    expect((await run('channel', 'pause', tree, 'Router', '--json')).stderr).toContain('[flag-conflict] --json needs --plan-only, or --yes');
     expect(mirth.writes).toEqual([]);
   });
 

@@ -63,6 +63,12 @@ function contentOf(entry: Obj): string {
   return JSON.stringify([part('value'), part('comment')]);
 }
 
+/** What `sameEntry` compares for `key` in `c`; null when the key is absent. */
+export function entryContent(c: CanonicalConfig, key: string): string | null {
+  const entry = byKey(configMapOf(c)).get(key);
+  return entry ? contentOf(entry) : null;
+}
+
 export function sameEntry(a: Obj | undefined, b: Obj | undefined): boolean {
   if (!a || !b) return a === b;
   return contentOf(a) === contentOf(b);

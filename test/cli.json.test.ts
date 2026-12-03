@@ -171,9 +171,9 @@ describe('push --plan-only', () => {
     expect(mirth.writes).toEqual([]);
   });
 
-  it('refuses --json without --plan-only', async () => {
-    const r = await push('--json', '--yes');
+  it('refuses a write --json without --yes, where a prompt would mix with the document', async () => {
+    const r = await push('--json');
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('--json needs --plan-only');
+    expect(r.stderr).toContain('[flag-conflict] --json needs --plan-only, or --yes');
   });
 });
