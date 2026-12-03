@@ -217,5 +217,5 @@ describe('boundaries', () => {
       expect(text, name).not.toContain(PASSWORD);
       expect(text, name).not.toContain(SECRET);
     }
-  });
+  }, 90_000); // 17 CLI runs, over 1 s each on a Windows runner
 });
