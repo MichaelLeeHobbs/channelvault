@@ -4,7 +4,8 @@ import * as path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Command } from 'commander';
 
-import { cliCommand, PACKAGE_NAME, treeArg, vscodeTasks, type TasksFile } from '../src/vscode.js';
+import { cliCommand, PACKAGE_NAME } from '../src/init.js';
+import { treeArg, vscodeTasks, type TasksFile } from '../src/vscode.js';
 import { loadProgram, parseArgs } from './helpers/program.js';
 
 let program: Command;

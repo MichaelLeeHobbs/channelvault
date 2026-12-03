@@ -58,7 +58,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
-    "prepublishOnly": "pnpm run typecheck && pnpm run build"
+    "prepublishOnly": "pnpm run typecheck && pnpm run build",
+    "docs:reasons": "tsx scripts/reason-table.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

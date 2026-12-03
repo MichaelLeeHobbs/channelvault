@@ -12,16 +12,17 @@ import * as path from 'node:path';
 import { writePrivate } from './backup/index.js';
 import { readJson } from './json.js';
 import { resolvedPathSync, samePath } from './paths.js';
+import type { ReasonCode } from './reasons.js';
 import { readEnvFile, updateEnvFile } from './secrets/envfile.js';
 
 /** An error with a stable reason code, printed as `error: [reason] message`. */
 export class ReasonError extends Error {
-  constructor(message: string, readonly reason?: string) {
+  constructor(message: string, readonly reason?: ReasonCode) {
     super(message);
   }
 }
 
-function problem(message: string, reason: string): never {
+function problem(message: string, reason: ReasonCode): never {
   throw new ReasonError(message, reason);
 }
 

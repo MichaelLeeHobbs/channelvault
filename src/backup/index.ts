@@ -185,11 +185,11 @@ export async function ensureBackupDir(dir: string): Promise<void> {
   await writeFile(path.join(dir, '.gitignore'), '# channelvault backups hold credentials in plain text\n*\n');
 }
 
-/** Owner-only, written beside the target and renamed into place. */
-export async function writePrivate(file: string, text: string): Promise<void> {
+/** Written beside the target and renamed into place, so a reader never sees half of it; owner-only unless `mode` says otherwise. */
+export async function writePrivate(file: string, text: string, mode = 0o600): Promise<void> {
   const temp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
   try {
-    await writeFile(temp, text, { encoding: 'utf8', mode: 0o600 });
+    await writeFile(temp, text, { encoding: 'utf8', mode });
     await rename(temp, file);
   } catch (err) {
     await rm(temp, { force: true });

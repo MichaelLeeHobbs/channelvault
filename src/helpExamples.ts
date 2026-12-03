@@ -191,6 +191,14 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     ],
     readme: 'vs-code-tasks',
   },
+  'init-agents': {
+    examples: [
+      { run: 'channelvault init-agents ./mirth --workspace .', note: 'a channelvault section in ./AGENTS.md and deny rules in ./.claude/settings.json, for a repository holding the tree' },
+      { run: 'channelvault init-agents ./mirth --workspace . --file CLAUDE.md', note: 'the section in CLAUDE.md instead' },
+      { run: 'channelvault init-agents ./mirth --workspace . --force', note: 'replace the section after upgrading channelvault; the rest of the file is kept' },
+    ],
+    readme: 'using-channelvault-with-an-ai-agent',
+  },
   mcp: {
     examples: [
       { run: 'channelvault mcp', note: 'serve the trees in this folder to an MCP client, which starts this command itself (see the README for client set-up)' },
