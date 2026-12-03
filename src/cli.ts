@@ -88,7 +88,10 @@ import { scrub, serverTextSecrets } from './secrets/scrub.js';
 import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, defaultBackupDir, LEGACY_BACKUP_DIR, MANIFEST, numericVersion, originOf, originsIn, saveBackup, writePrivate } from './backup/index.js';
 import { addExamples } from './helpExamples.js';
 import { readJson } from './json.js';
-import { cliCommand, treeArg, VSCODE_SETTINGS, vscodeTasks } from './vscode.js';
+import type { ReasonCode } from './reasons.js';
+import { AGENTS_SECTION, agentsSection, claudeSettings, guideUrl, mergeSection } from './agents.js';
+import { cliCommand, initFolders, relativeTree, writeJsonIfAbsent } from './init.js';
+import { treeArg, VSCODE_SETTINGS, vscodeTasks } from './vscode.js';
 import { forbiddenXmlChars, xmlSafetyProblem } from './xml/chars.js';
 import type { ApiError, CanonicalConfig, ClientConfig, Json } from './types.js';
 import { JOURNAL, lockTree, MANAGED_DIRS, pendingEnvFile, recoverTree, replaceTree, STAGING_DIR, treeFiles } from './tree/transaction.js';
@@ -109,7 +112,7 @@ class CliError extends ReasonError {}
  * connections close first; exiting while undici sockets are closing crashes
  * Node on Windows with a libuv assertion.
  */
-function fail(message: string, reason?: string): never {
+function fail(message: string, reason?: ReasonCode): never {
   throw new CliError(message, reason);
 }
 
@@ -2720,9 +2723,7 @@ addJsonFlag(
     .option('--workspace <folder>', 'the folder you open in VS Code, when it is above the tree (default: <dir>)')
     .option('--force', 'replace an existing .vscode/tasks.json (an existing settings.json is never replaced)', false),
 ).action(async (dir: string, flags: JsonFlags & { workspace?: string; force?: boolean }) => {
-  const root = path.resolve(dir);
-  const workspace = path.resolve(flags.workspace ?? dir);
-  if (!isWithin(root, workspace)) fail(`${root} is not inside the workspace ${workspace}; tasks can only name a tree in the folder VS Code opens`, 'tree-outside-workspace');
+  const { root, workspace } = initFolders(dir, flags.workspace, 'tasks can only name a tree in the folder VS Code opens');
   const folder = path.join(workspace, '.vscode');
   const tasksFile = path.join(folder, 'tasks.json');
   const settingsFile = path.join(folder, 'settings.json');
@@ -2737,8 +2738,7 @@ addJsonFlag(
   const tasks = vscodeTasks({ tree: treeArg(workspace, root), command, profiles: names, ...(owner ? { defaultProfile: owner } : {}) });
   await mkdir(folder, { recursive: true });
   await writeFile(tasksFile, `${JSON.stringify(tasks, null, 2)}\n`, { encoding: 'utf8', flag: flags.force ? 'w' : 'wx' });
-  const settingsWritten = !existsSync(settingsFile);
-  if (settingsWritten) await writeFile(settingsFile, `${JSON.stringify(VSCODE_SETTINGS, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+  const settingsWritten = await writeJsonIfAbsent(settingsFile, VSCODE_SETTINGS);
   if (flags.json) {
     writeJson({ tasksFile, settingsFile, settingsWritten, command: command.join(' '), profiles: names, defaultProfile: owner ?? null });
     return;
@@ -2748,6 +2748,41 @@ addJsonFlag(
   else process.stdout.write(`left ${settingsFile} as it is; to hide .secrets/ add ${JSON.stringify(VSCODE_SETTINGS)}\n`);
   if (names.length === 0) process.stdout.write('note: no saved profiles, so the tasks ask for a profile name; add one with `channelvault profile add`, then rerun with --force to pick from a list\n');
   else process.stdout.write(`the tasks offer the profiles saved now (${names.join(', ')}); after adding one, rerun with --force\n`);
+});
+
+addJsonFlag(
+  program
+    .command('init-agents')
+    .description('Add a channelvault section to AGENTS.md (created, or appended to; never overwritten) and write Claude Code deny rules to .claude/settings.json when there is none')
+    .argument('<dir>', 'working-tree directory (need not exist yet)')
+    .option('--workspace <folder>', 'the repository folder agents start in, when it is above the tree (default: <dir>)')
+    .option('--file <name>', 'the instructions file, relative to the workspace', 'AGENTS.md')
+    .option('--no-claude-settings', 'skip .claude/settings.json')
+    .option('--force', 'replace the file\'s existing channelvault section (the rest of the file is kept; an existing settings.json is never replaced)', false),
+).action(async (dir: string, flags: JsonFlags & { workspace?: string; file: string; claudeSettings: boolean; force?: boolean }) => {
+  const { root, workspace } = initFolders(dir, flags.workspace, 'the instructions can only name a tree in the repository agents start in');
+  const agentsFile = path.resolve(workspace, flags.file);
+  const command = await cliCommand(workspace);
+  const section = agentsSection({ tree: relativeTree(workspace, root), command, version: VERSION });
+  const existing = existsSync(agentsFile) ? await readFile(agentsFile, 'utf8') : null;
+  const merged = mergeSection(existing, section, AGENTS_SECTION, flags.force === true, agentsFile);
+  const settingsFile = flags.claudeSettings ? path.join(workspace, '.claude', 'settings.json') : null;
+  const settings = claudeSettings(command);
+  await mkdir(path.dirname(agentsFile), { recursive: true });
+  await writeFile(agentsFile, merged.text, { encoding: 'utf8', flag: existing === null ? 'wx' : 'w' });
+  const settingsWritten = settingsFile ? await writeJsonIfAbsent(settingsFile, settings) : false;
+  const guide = guideUrl(VERSION);
+  if (flags.json) {
+    writeJson({ agentsFile, section: merged.action, settingsFile, settingsWritten, command: command.join(' '), guide });
+    return;
+  }
+  process.stdout.write(`${merged.action === 'created' ? 'wrote' : merged.action === 'appended' ? 'added a channelvault section to' : 'replaced the channelvault section in'} ${agentsFile}\n`);
+  if (settingsFile && settingsWritten) process.stdout.write(`wrote ${settingsFile} (deny rules for secrets and person-only commands; MCP writes ask first)\n`);
+  else if (settingsFile) process.stdout.write(`left ${settingsFile} as it is; merge these rules into its "permissions" yourself:\n${JSON.stringify(settings.permissions, null, 2)}\n`);
+  if (path.basename(agentsFile) === 'AGENTS.md' && !existsSync(path.join(workspace, 'CLAUDE.md'))) {
+    process.stdout.write('note: Claude Code reads CLAUDE.md; create one holding the line @AGENTS.md, or rerun with --file CLAUDE.md\n');
+  }
+  process.stdout.write(`the full guide: ${guide}\n`);
 });
 
 program

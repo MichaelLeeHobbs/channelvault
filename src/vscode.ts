@@ -1,9 +1,4 @@
-import { existsSync } from 'node:fs';
-import * as path from 'node:path';
-
-import { readJson } from './json.js';
-
-export const PACKAGE_NAME = '@ubercode/channelvault';
+import { relativeTree } from './init.js';
 
 interface Task {
   label: string;
@@ -33,7 +28,7 @@ export interface TasksFile {
 export interface TasksInput {
   /** The tree as a task argument, from `treeArg`. */
   tree: string;
-  /** The program and any leading arguments, from `cliCommand`. */
+  /** The program and any leading arguments, from `cliCommand` in init.ts. */
   command: string[];
   profiles: string[];
   defaultProfile?: string;
@@ -57,26 +52,8 @@ const PROBLEM_MATCHERS: ProblemMatcher[] = [
 
 /** `${workspaceFolder}`, or below it with `/` separators so the file works on every OS. */
 export function treeArg(workspace: string, root: string): string {
-  const rel = path.relative(workspace, root);
-  return rel === '' ? '${workspaceFolder}' : `\${workspaceFolder}/${rel.split(path.sep).join('/')}`;
-}
-
-/**
- * `npx --no channelvault` when the nearest package.json at or above the
- * workspace depends on channelvault (a dev dependency is not on PATH in a VS
- * Code terminal), otherwise `channelvault`. `--no` keeps npx from fetching an
- * unrelated registry package of that name when the local install is missing.
- */
-export async function cliCommand(workspace: string): Promise<string[]> {
-  for (let dir = path.resolve(workspace); ; dir = path.dirname(dir)) {
-    const file = path.join(dir, 'package.json');
-    if (existsSync(file)) {
-      const pkg = await readJson<Record<string, Record<string, unknown> | undefined>>(file);
-      const local = ['dependencies', 'devDependencies', 'optionalDependencies'].some(k => pkg[k]?.[PACKAGE_NAME] !== undefined);
-      return local ? ['npx', '--no', 'channelvault'] : ['channelvault'];
-    }
-    if (path.dirname(dir) === dir) return ['channelvault'];
-  }
+  const rel = relativeTree(workspace, root);
+  return rel === '.' ? '${workspaceFolder}' : `\${workspaceFolder}/${rel}`;
 }
 
 export function vscodeTasks(input: TasksInput): TasksFile {

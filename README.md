@@ -81,10 +81,11 @@ channelvault channel pause|resume|stop|start <dir> <channel...>   # runtime stat
 channelvault logs server|connections|events|errors [dir]        # read logs and channel errors (see Logs)
 channelvault profile list|add|set|set-password|remove|check|repin   # saved connections (see Connection profiles)
 channelvault init-vscode <dir>              # VS Code tasks for pull, diff, status, push, backup (see VS Code tasks)
+channelvault init-agents <dir>              # agent instructions and Claude Code deny rules (see Using channelvault with an AI agent)
 channelvault mcp [root]                     # serve the trees under [root] to an AI agent over MCP (see MCP server)
 ```
 
-`channelvault <command> --help` lists the flags, then examples, the exit codes where they mean more than success or failure, and a link to the README section for that command. The server connection comes from a saved profile (`--profile`, `MIRTH_PROFILE`, or the profile matching the tree), or from the login flags and `MIRTH_HOST`, `MIRTH_PORT`, `MIRTH_USER`, `MIRTH_PASS`; see [Connection profiles](#connection-profiles). Errors start with a reason code in brackets, such as `error: [profile-not-typed] …`, for scripts and agents to route on.
+`channelvault <command> --help` lists the flags, then examples, the exit codes where they mean more than success or failure, and a link to the README section for that command. The server connection comes from a saved profile (`--profile`, `MIRTH_PROFILE`, or the profile matching the tree), or from the login flags and `MIRTH_HOST`, `MIRTH_PORT`, `MIRTH_USER`, `MIRTH_PASS`; see [Connection profiles](#connection-profiles). Errors start with a reason code in brackets, such as `error: [profile-not-typed] …`, for scripts and agents to route on; [docs/agents.md](docs/agents.md#reason-codes) lists every code, what it means and what to do.
 
 `diff` exits 0 when the tree matches the server, 1 when they differ, and 2 on any error (including a bad flag), so a scheduled drift check can tell drift from an outage. It compares content: Mirth bumps revision numbers and timestamps on any save (even an unchanged one in the Administrator) and on a restore, so those are reported as a note ("pull to update the tree's baseline") and don't count as differences. When a `{{env:NAME}}` placeholder at a value the server also holds can't be filled, from the env file or the environment, `diff` exits 2 rather than reporting every secret as drift: `[env-missing]` when the env file it looked for doesn't exist (the message names it), `[env-incomplete]` naming the variables an existing env file lacks. Pass `--dotenv`, or set the profile's `dotenv`. A placeholder used only by a resource the server doesn't have yet (a new channel) is named in a note instead.
 
@@ -306,46 +307,21 @@ channelvault restore ~/.channelvault/backups/vns-gov-20260925T143012Z.xml --depl
 
 ## Using channelvault with an AI agent
 
-An agent can safely edit a tree and check its work. Pushing, restoring and anything that needs `--force` should stay with a person, who reads the plan first. Paste this into the agent instructions of your configuration repository (`AGENTS.md`, `CLAUDE.md` or similar) and adjust the paths:
+An agent can safely edit a tree and check its work: `diff`, `push --plan-only --json` and the `logs` commands only read. Pushing, restoring, pulling and anything that needs `--force` stay with a person, who reviews the plan; the plan hash (`--expect-plan`, see [Pushing](#pushing)) then applies exactly the plan the agent prepared. **[docs/agents.md](docs/agents.md)** is the full guide for agents: the tree, secrets, which commands are safe, the edit-plan-approve loop, MCP versus the shell, and a table of every reason code with what it means and who fixes it.
 
-```markdown
-## Mirth configuration (channelvault)
+`init-agents` puts the essentials into the configuration repository's agent instructions, with a link to that guide:
 
-`mirth/` is a channelvault tree of our Mirth Connect server. Channel scripts are the `.js` files under `mirth/channels/<channel>/`, settings are in `channel.json`, and code templates are under `mirth/codeTemplates/<library>/`.
-
-- Edit the `.js` and `.json` files; leave `id`, `revision`, `channelvault.json` and the `{"@file": …}` / `{"@ref": …}` markers alone. A new channel or template needs its own new UUID for `id`; a copied directory keeps the old one.
-- Mirth runs these scripts in Rhino, not Node: no `async`/`await`, optional chaining (`?.`), classes, `require`, `import` or shorthand object properties (`{ status }`; write `{ status: status }`). `let`, `const` and arrow functions work.
-- `{{env:NAME}}` is a placeholder for a secret kept outside git. Never replace one with a real value, and never read, print or copy `.env`, `.secrets/`, `.backup/`, `~/.channelvault/credentials`, a profile's env file or `~/.channelvault/backups/`.
-- channelvault finds the server itself: the tree's `channelvault.json` names its installation, and the matching connection profile supplies the login. Don't pass `--host`, `--pass` or `--insecure`, and don't set `MIRTH_*` variables. If a command fails with a reason code such as `[no-connection]`, `[no-password]`, `[env-missing]`, `[env-incomplete]` or `[tls-pin-mismatch]`, stop and tell a person; only they can add, change or remove a profile, set its password or repin its certificate.
-- Check your work with `channelvault diff mirth --json` (exit 0: matches the server, 1: differs) and `channelvault push mirth --plan-only --json`, which shows what a push would change and `wouldStop` reasons.
-- After a person deploys, check the result with `channelvault logs errors mirth --since 30m --json` and `channelvault logs server mirth --level WARN --json`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.
-- Do not run `channelvault push` (other than with `--plan-only`), `restore`, `pull` or `channel pause|resume|stop|start`, and never pass `--force`, `--allow-deletes` or `--yes`. Summarise the plan and let a person push.
+```
+channelvault init-agents ./mirth --workspace .            # ./AGENTS.md and ./.claude/settings.json
+channelvault init-agents ./mirth --workspace . --file CLAUDE.md
+channelvault init-agents ./mirth --workspace . --force    # replace the section, e.g. after an upgrade
 ```
 
-If the agent is Claude Code, back those instructions with deny rules in the repository's committed `.claude/settings.json`. They guide the agent's tools; they are not an operating-system boundary, since a program running as you can still read the files:
-
-```json
-{
-  "permissions": {
-    "deny": [
-      "Read(~/.channelvault/credentials)",
-      "Edit(~/.channelvault/**)",
-      "Bash(channelvault profile add:*)",
-      "Bash(channelvault profile set:*)",
-      "Bash(channelvault profile set-password:*)",
-      "Bash(channelvault profile remove:*)",
-      "Bash(channelvault profile repin:*)",
-      "Bash(channelvault restore:*)",
-      "Bash(channelvault channel pause:*)",
-      "Bash(channelvault channel resume:*)",
-      "Bash(channelvault channel stop:*)",
-      "Bash(channelvault channel start:*)"
-    ]
-  }
-}
-```
-
-`profile add`, `set`, `set-password`, `remove` and `repin` refuse to run without a terminal anyway; the deny rules stop an agent from trying to drive them another way. The `channel` rules also block their `--plan-only` form, which an agent rarely needs: `push --pause <channel> --plan-only --json` shows the same states.
+- It writes a section between `<!-- channelvault:begin … -->` and `<!-- channelvault:end -->` markers. A new file is created and an existing one gets the section appended, with nothing else in it changed; a file that already has the section is refused (`[file-exists]`) unless `--force`, which replaces only the section. Damaged markers are refused (`[section-markers]`).
+- The section names the tree relative to `--workspace` (default: the tree itself, as for `init-vscode`; `[tree-outside-workspace]` when the tree isn't inside it) and the command to run: `npx --no channelvault` when the nearest `package.json` depends on channelvault, otherwise `channelvault`.
+- It also writes `.claude/settings.json` with Claude Code permission rules, only when there is none (an existing one is never changed; the rules are printed to merge by hand; `--no-claude-settings` skips it). They deny reading `.env`, `.env.*`, `.secrets/`, `~/.channelvault/credentials` and the backups, editing `~/.channelvault/`, and running `profile add|set|set-password|remove|repin`, `restore`, `adopt` and `channel pause|resume|stop|start`, and make the MCP write tools ask first. Rules match a command's prefix, so `push`, whose `--plan-only` form agents need, is left to the instructions. They guide the agent's tools; they are not an operating-system boundary, since a program running as you can still read the files.
+- Claude Code reads `CLAUDE.md`: with the section in `AGENTS.md`, add the line `@AGENTS.md` to it, or pass `--file CLAUDE.md`.
+- `--json` prints `{ agentsFile, section, settingsFile, settingsWritten, command, guide }`, where `section` is `created`, `appended` or `replaced`.
 
 ## MCP server
 

@@ -86,6 +86,12 @@ describe('interpret', () => {
     expect(thrown(() => interpret({ status: null, stdout: '', stderr: '' }, secrets)).code).toBe('command-failed');
   });
 
+  it('keeps a bracketed word that is no reason code in the message, so an agent never routes on a code the guide lacks', () => {
+    const error = thrown(() => interpret({ status: 1, stdout: '', stderr: 'error: [not-a-code] something broke' }, secrets));
+    expect(error.code).toBe('command-failed');
+    expect(error.message).toBe('[not-a-code] something broke');
+  });
+
   it('refuses stdout that is not one JSON document, without echoing a secret in it', () => {
     const error = thrown(() => interpret({ status: 0, stdout: 'Password: s3cret', stderr: '' }, secrets));
     expect(error.code).toBe('bad-output');

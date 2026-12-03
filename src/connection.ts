@@ -3,6 +3,7 @@
  * source; fields never mix across sources (see README "Profiles").
  */
 import { formatFingerprint, normalizeFingerprint, ReasonError, type Profile, type Profiles } from './profiles.js';
+import type { ReasonCode } from './reasons.js';
 
 export interface ConnectionFlags {
   profile?: string;
@@ -60,7 +61,7 @@ export interface SelectionInput {
   explicit?: boolean;
 }
 
-function refuse(message: string, reason: string): never {
+function refuse(message: string, reason: ReasonCode): never {
   throw new ReasonError(message, reason);
 }
 

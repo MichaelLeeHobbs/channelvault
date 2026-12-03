@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 
+import { isReasonCode } from '../reasons.js';
 import { scrub, scrubDeep } from '../secrets/scrub.js';
 import { ToolError } from './result.js';
 
@@ -82,9 +83,10 @@ export function interpret(run: CliRun, secrets: ReadonlySet<string>): unknown {
   if (at < 0) throw new ToolError('command-failed', `the CLI exited with ${run.status ?? 'a signal'} and printed no error`, { messages });
   const hintAt = raw.findIndex((l, i) => i > at && l.startsWith('hint: '));
   const rawBody = raw.slice(at, hintAt < 0 ? undefined : hintAt).join('\n').slice('error: '.length);
-  const reason = /^\[([a-z0-9-]+)\] /.exec(rawBody);
+  const match = /^\[([a-z0-9-]+)\] /.exec(rawBody);
+  const reason = match && isReasonCode(match[1]!) ? { code: match[1], prefix: match[0] } : undefined;
   const before = messages.slice(0, at);
-  throw new ToolError(reason?.[1] ?? 'command-failed', clean(reason ? rawBody.slice(reason[0].length) : rawBody), {
+  throw new ToolError(reason?.code ?? 'command-failed', clean(reason ? rawBody.slice(reason.prefix.length) : rawBody), {
     ...(hintAt < 0 ? {} : { hint: messages.slice(hintAt).join('\n').slice('hint: '.length) }),
     ...(before.length ? { messages: before } : {}),
   });
