@@ -10,6 +10,7 @@ interface Task {
   detail: string;
   type: 'shell';
   command: string;
+  windows: { command: string };
   args: string[];
   problemMatcher: ProblemMatcher[];
   presentation?: Record<string, unknown>;
@@ -85,6 +86,9 @@ export function vscodeTasks(input: TasksInput): TasksFile {
     detail,
     type: 'shell',
     command: program,
+    // VS Code's default Windows shell is PowerShell, which prefers npm's .ps1
+    // shims; its default execution policy refuses those, while .cmd shims run.
+    windows: { command: `${program}.cmd` },
     args: [...lead, ...args],
     problemMatcher: PROBLEM_MATCHERS,
     ...(presentation ? { presentation } : {}),
@@ -93,8 +97,8 @@ export function vscodeTasks(input: TasksInput): TasksFile {
   const confirming = { reveal: 'always', focus: true, panel: 'dedicated', clear: true };
   const { tree } = input;
   const profileInput: Record<string, unknown> = input.profiles.length > 0
-    ? { id: 'profile', type: 'pickString', description: 'channelvault connection profile', options: input.profiles, default: input.defaultProfile ?? input.profiles[0] }
-    : { id: 'profile', type: 'promptString', description: 'channelvault connection profile (channelvault profile list)', ...(input.defaultProfile ? { default: input.defaultProfile } : {}) };
+    ? { id: 'profile', type: 'pickString', description: 'channelvault connection profile', options: input.profiles, ...(input.defaultProfile ? { default: input.defaultProfile } : {}) }
+    : { id: 'profile', type: 'promptString', description: 'channelvault connection profile (channelvault profile list)' };
   return {
     version: '2.0.0',
     tasks: [

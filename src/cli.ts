@@ -31,7 +31,7 @@ import {
   atLeast, COUNT_CONCURRENCY, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, mapLimit, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
   matchesGrep, MAX_INTERVAL_S, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
 } from './logs.js';
-import { connectionJson, describeConnection, profileOwning, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
+import { connectionJson, describeConnection, profileOwning, profilesFor, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
 import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
   readCredentials, ReasonError, removeCredential, saveProfiles, setCredential, type Profile, type Profiles,
@@ -2576,7 +2576,9 @@ addJsonFlag(
   const profiles = await loadProfiles();
   const names = Object.keys(profiles).sort();
   const serverId = existsSync(path.join(root, 'channelvault.json')) ? (await readMeta(root))?.serverId : undefined;
-  const owner = serverId ? profileOwning(profiles, serverId) : undefined;
+  const owners = serverId ? profilesFor(profiles, serverId) : [];
+  // Two owners is [profile-ambiguous] to the CLI itself, so neither is preselected.
+  const owner = owners.length === 1 ? owners[0] : undefined;
   const command = await cliCommand(workspace);
   const tasks = vscodeTasks({ tree: treeArg(workspace, root), command, profiles: names, ...(owner ? { defaultProfile: owner } : {}) });
   await mkdir(folder, { recursive: true });

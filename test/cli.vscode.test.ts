@@ -50,12 +50,11 @@ describe('init-vscode', () => {
   it('every task\'s command runs (--help)', async () => {
     expect((await run(['init-vscode', tree])).status).toBe(0);
     const tasks = await readTasks();
-    const subcommands = new Map(tasks.tasks.map(t => [t.args[0]!, t.args]));
-    for (const [sub, args] of subcommands) {
-      const resolved = args.map(a => a.replace('${workspaceFolder}', tree).replace('${input:profile}', 'dev'));
+    for (const task of tasks.tasks) {
+      const resolved = task.args.map(a => a.replace('${workspaceFolder}', tree).replace('${input:profile}', 'dev'));
       const r = await run([...resolved, '--help']);
-      expect(r.status, `${sub}: ${r.stderr}`).toBe(0);
-      expect(r.stdout).toContain(`Usage: channelvault ${sub}`);
+      expect(r.status, `${task.label}: ${r.stderr}`).toBe(0);
+      expect(r.stdout).toContain(`Usage: channelvault ${task.args[0]}`);
     }
   });
 
@@ -104,5 +103,25 @@ describe('init-vscode', () => {
     const again = await run(['pull', tree, '--profile', 'prod']);
     expect(again.status, again.stderr).toBe(0);
     expect(existsSync(tasksFile())).toBe(true);
+  });
+
+  it('preselects no profile when two profiles own the tree, which the CLI itself calls ambiguous', async () => {
+    mirth = await startFakeMirth({ '@version': '4.5.2', channels: { channel: [{ id: 'c1', name: 'Alpha', revision: 1 }] } });
+    const profile: Profile = { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId };
+    await saveProfiles({ blue: profile, green: profile });
+    expect((await run(['pull', tree, '--profile', 'blue'])).status).toBe(0);
+    const r = await run(['init-vscode', tree, '--json']);
+    expect(JSON.parse(r.stdout)).toMatchObject({ defaultProfile: null });
+    expect((await readTasks()).inputs[0]).not.toHaveProperty('default');
+  });
+
+  it('pulls into a folder that holds only .vscode, the first-run flow, and keeps the tasks', async () => {
+    mirth = await startFakeMirth({ '@version': '4.5.2', channels: { channel: [{ id: 'c1', name: 'Alpha', revision: 1 }] } });
+    await saveProfiles({ prod: { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId } });
+    expect((await run(['init-vscode', tree])).status).toBe(0);
+    const r = await run(['pull', tree, '--profile', 'prod']);
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(path.join(tree, 'channels', 'Alpha', 'channel.json'))).toBe(true);
+    expect((await readTasks()).version).toBe('2.0.0');
   });
 });

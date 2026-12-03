@@ -42,6 +42,16 @@ describe('vscodeTasks', () => {
     expect(tasks.inputs).toEqual([expect.objectContaining({ id: 'profile', type: 'pickString', options: ['dev', 'prod'], default: 'prod' })]);
   });
 
+  it('preselects no profile when the tree has no single owner, so Enter cannot pick an arbitrary server', () => {
+    expect(generated.inputs[0]).not.toHaveProperty('default');
+  });
+
+  it('runs the .cmd shims on Windows, since PowerShell\'s default execution policy refuses npm\'s .ps1 shims', () => {
+    expect(generated.tasks.every(t => t.windows.command === 'channelvault.cmd')).toBe(true);
+    const npx = vscodeTasks({ tree: '${workspaceFolder}', command: ['npx', '--no', 'channelvault'], profiles: [] });
+    expect(npx.tasks.every(t => t.windows.command === 'npx.cmd')).toBe(true);
+  });
+
   it('asks for a profile name when none is saved, since a pick list needs options', () => {
     expect(vscodeTasks({ tree: '${workspaceFolder}', command: ['channelvault'], profiles: [] }).inputs)
       .toEqual([expect.objectContaining({ id: 'profile', type: 'promptString' })]);
