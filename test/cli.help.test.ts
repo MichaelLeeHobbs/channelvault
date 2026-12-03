@@ -1,58 +1,17 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { Command, CommanderError } from 'commander';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Command } from 'commander';
 
 import { commandPath, COMMAND_HELP } from '../src/helpExamples.js';
+import { allCommands, argv, loadProgram, parseExample as parseWith } from './helpers/program.js';
 
 let program: Command;
 
-function allCommands(cmd: Command): Command[] {
-  return [cmd, ...cmd.commands.flatMap(allCommands)];
-}
-
-/** Double-quoted words stay one argument, as a shell passes them. */
-function argv(run: string): string[] {
-  return run.match(/"[^"]*"|\S+/g)!.map(word => word.startsWith('"') ? word.slice(1, -1) : word);
-}
-
-/** Checks an example's command, options and arguments without running its action; returns the command's path. */
-function parseExample(run: string): string {
-  const [bin, ...words] = argv(run);
-  expect(bin).toBe('channelvault');
-  let cmd = program;
-  for (let sub = cmd.commands.find(c => c.name() === words[0]); sub; sub = cmd.commands.find(c => c.name() === words[0])) {
-    cmd = sub;
-    words.shift();
-  }
-  if (cmd.commands.length > 0) throw new Error(`unknown command after "${commandPath(cmd)}": ${words[0] ?? '(none)'}`);
-  const { operands, unknown } = cmd.parseOptions(words);
-  if (unknown.length > 0) throw new Error(`unknown option for ${commandPath(cmd)}: ${unknown.join(' ')}`);
-  // parseOptions skips commander's required-option check, which runs only before an action.
-  const missing = cmd.options.filter(o => o.mandatory && !words.some(w => w === o.long || w.startsWith(`${o.long}=`)));
-  if (missing.length > 0) throw new Error(`${commandPath(cmd)} needs ${missing.map(o => o.long).join(', ')}`);
-  const args = cmd.registeredArguments;
-  const required = args.filter(a => a.required).length;
-  const variadic = args.some(a => a.variadic);
-  if (operands.length < required || (!variadic && operands.length > args.length)) {
-    throw new Error(`${commandPath(cmd)} takes ${required}${variadic ? '+' : `-${args.length}`} arguments, not ${operands.length}: ${operands.join(' ')}`);
-  }
-  return commandPath(cmd);
-}
+const parseExample = (run: string): string => parseWith(program, run);
 
 const examples = Object.entries(COMMAND_HELP).flatMap(([key, help]) => help.examples.map(e => ({ key, run: e.run })));
 
 beforeAll(async () => {
-  // Importing the CLI defines the real program; capture it instead of letting it parse vitest's argv.
-  const parseAsync = vi.spyOn(Command.prototype, 'parseAsync').mockImplementation(function (this: Command) { return Promise.resolve(this); });
-  try {
-    await import('../src/cli.js');
-    program = parseAsync.mock.contexts[0] as Command;
-  } finally {
-    parseAsync.mockRestore();
-  }
-  for (const cmd of allCommands(program)) {
-    cmd.exitOverride((err: CommanderError) => { throw err; });
-    cmd.configureOutput({ writeOut: () => undefined, writeErr: () => undefined });
-  }
+  program = await loadProgram();
 });
 
 describe('--help examples', () => {

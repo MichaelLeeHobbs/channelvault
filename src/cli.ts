@@ -87,6 +87,7 @@ import { scrub, serverTextSecrets } from './secrets/scrub.js';
 import { backupName, backupsOf, compareVersions, configuredName, DEFAULT_KEEP, defaultBackupDir, LEGACY_BACKUP_DIR, MANIFEST, numericVersion, originOf, originsIn, saveBackup, writePrivate } from './backup/index.js';
 import { addExamples } from './helpExamples.js';
 import { readJson } from './json.js';
+import { cliCommand, treeArg, VSCODE_SETTINGS, vscodeTasks } from './vscode.js';
 import { forbiddenXmlChars, xmlSafetyProblem } from './xml/chars.js';
 import type { ApiError, CanonicalConfig, ClientConfig, Json } from './types.js';
 import { JOURNAL, lockTree, MANAGED_DIRS, pendingEnvFile, recoverTree, replaceTree, STAGING_DIR, treeFiles } from './tree/transaction.js';
@@ -2556,6 +2557,42 @@ async function profilesUnchanged(name: string, expected: Profile): Promise<Profi
   if (!isDeepStrictEqual(Object.hasOwn(latest, name) ? latest[name] : undefined, expected)) fail(`profile ${name} was changed meanwhile; nothing was saved`, 'profile-changed');
   return latest;
 }
+
+addJsonFlag(
+  program
+    .command('init-vscode')
+    .description('Write .vscode/tasks.json with tasks for pull, diff, status, push and backup (and .vscode/settings.json when there is none)')
+    .argument('<dir>', 'working-tree directory (need not exist yet)')
+    .option('--workspace <folder>', 'the folder you open in VS Code, when it is above the tree (default: <dir>)')
+    .option('--force', 'replace an existing .vscode/tasks.json (an existing settings.json is never replaced)', false),
+).action(async (dir: string, flags: JsonFlags & { workspace?: string; force?: boolean }) => {
+  const root = path.resolve(dir);
+  const workspace = path.resolve(flags.workspace ?? dir);
+  if (!isWithin(root, workspace)) fail(`${root} is not inside the workspace ${workspace}; tasks can only name a tree in the folder VS Code opens`, 'tree-outside-workspace');
+  const folder = path.join(workspace, '.vscode');
+  const tasksFile = path.join(folder, 'tasks.json');
+  const settingsFile = path.join(folder, 'settings.json');
+  if (!flags.force && existsSync(tasksFile)) fail(`${tasksFile} already exists; nothing was written. Pass --force to replace it`, 'file-exists');
+  const profiles = await loadProfiles();
+  const names = Object.keys(profiles).sort();
+  const serverId = existsSync(path.join(root, 'channelvault.json')) ? (await readMeta(root))?.serverId : undefined;
+  const owner = serverId ? profileOwning(profiles, serverId) : undefined;
+  const command = await cliCommand(workspace);
+  const tasks = vscodeTasks({ tree: treeArg(workspace, root), command, profiles: names, ...(owner ? { defaultProfile: owner } : {}) });
+  await mkdir(folder, { recursive: true });
+  await writeFile(tasksFile, `${JSON.stringify(tasks, null, 2)}\n`, { encoding: 'utf8', flag: flags.force ? 'w' : 'wx' });
+  const settingsWritten = !existsSync(settingsFile);
+  if (settingsWritten) await writeFile(settingsFile, `${JSON.stringify(VSCODE_SETTINGS, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+  if (flags.json) {
+    writeJson({ tasksFile, settingsFile, settingsWritten, command: command.join(' '), profiles: names, defaultProfile: owner ?? null });
+    return;
+  }
+  process.stdout.write(`wrote ${tasksFile} (runs \`${command.join(' ')}\`; Terminal > Run Task)\n`);
+  if (settingsWritten) process.stdout.write(`wrote ${settingsFile}\n`);
+  else process.stdout.write(`left ${settingsFile} as it is; to hide .secrets/ add ${JSON.stringify(VSCODE_SETTINGS)}\n`);
+  if (names.length === 0) process.stdout.write('note: no saved profiles, so the tasks ask for a profile name; add one with `channelvault profile add`, then rerun with --force to pick from a list\n');
+  else process.stdout.write(`the tasks offer the profiles saved now (${names.join(', ')}); after adding one, rerun with --force\n`);
+});
 
 const profileCommand = program.command('profile').description(`Manage connection profiles (${path.join('~', '.channelvault', 'profiles.json')}; passwords in its credentials file)`);
 

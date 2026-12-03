@@ -30,6 +30,7 @@ A Node CLI (TypeScript, ESM) that pulls, pushes, diffs, backs up and restores Mi
 ## Tests
 
 - CLI behaviour: spawn the CLI with `runCli` / `startCli` from `test/helpers/cli.ts` against `startFakeMirth` from `test/helpers/fakeMirth.ts`. `startCli(args, env, true)` passes the terminal check, so a test can answer prompts on stdin.
+- To check a command line against the real program without running it (help examples, generated tasks), use `loadProgram` and `parseArgs` / `parseExample` from `test/helpers/program.ts`.
 - `test/setup.ts` points `CHANNELVAULT_CONFIG_DIR` at a temporary folder for every test file, so no test touches the real `~/.channelvault`. A test that needs its own profiles passes its own `CHANNELVAULT_CONFIG_DIR` and blanks `MIRTH_*` (see `test/cli.profile.test.ts`).
 - Pure logic gets pure unit tests; prefer a test whose name states the reason over a comment.
 
