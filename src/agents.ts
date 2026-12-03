@@ -24,9 +24,11 @@ export function markedRange(text: string, name: string): { start: number; from: 
   const lines: RegExpMatchArray[] = [];
   let fence: string | null = null;
   for (const m of text.matchAll(/^.*$/gm)) {
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(m[0])?.[1];
+    const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(m[0]);
+    const open = fenceLine?.[1];
     if (fence !== null) {
-      if (open && open[0] === fence[0] && open.length >= fence.length) fence = null;
+      // A closing fence carries nothing but whitespace after its delimiters; "~~~example" is content.
+      if (open && open[0] === fence[0] && open.length >= fence.length && fenceLine![2]!.trim() === '') fence = null;
     } else if (open) {
       fence = open;
     } else {
@@ -111,7 +113,7 @@ export function agentsSection({ tree, command, version }: SectionInput): string 
     '- **Connection.** channelvault picks the server itself: the tree\'s `channelvault.json` names its installation and the matching profile supplies the login. Don\'t pass `--host`, `--port`, `--user`, `--pass`, `--insecure` or `--tls-fingerprint`, and don\'t set `MIRTH_*` variables.',
     `- **Check your work** (reads only): \`${cv} diff ${arg} --json\` (exit 0: matches the server, 1: differs, 2: error) and \`${cv} push ${arg} --plan-only --json\`, which lists what a push would change, what would stop it (\`wouldStop\`) and its \`planHash\`.`,
     `- **Writes are a person's.** Don't run \`push\` or \`channel pause|resume|stop|start\` without \`--plan-only\`, \`restore\`, \`pull\`, \`adopt\`, \`backup\`, or any \`profile\` command but \`list\` and \`check\`; never pass \`--force\`, \`--allow-deletes\`, \`--yes\` or \`--no-backup\`. Summarise the plan and give the person its \`planHash\` and options: \`${cv} push ${arg} --profile <name> --expect-plan <planHash>\`, with the same options as the plan, then applies exactly that plan, or refuses \`[plan-stale]\` and changes nothing.`,
-    '- **MCP.** When the `channelvault` MCP server is connected, use its tools rather than the shell: `status`, `diff`, `push_plan`, `channel_plan` and the `logs_*` tools read. Call the write tools (`push`, `channel_state`, `backup`) only after a person approved that plan, with its `planHash` and the `profile` they named.',
+    '- **MCP.** When the `channelvault` MCP server is connected, use its tools rather than the shell: `status`, `diff`, `push_plan`, `channel_plan` and the `logs_*` tools read. Call `push` or `channel_state` only after a person approved the plan, with its `planHash` and the `profile` they named; call `backup` (no plan, only `profile`) only when a person asked for a backup.',
     `- **After a person deploys**, check with \`${cv} logs errors ${arg} --since 30m --json\` and \`${cv} logs server ${arg} --level WARN --json\`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.`,
     '- **Errors** read `error: [code] message`. When the guide\'s table says a person fixes that code, stop and tell them, quoting the message.',
     end(AGENTS_SECTION),

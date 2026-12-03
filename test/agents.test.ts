@@ -97,6 +97,11 @@ describe('mergeSection', () => {
     expect(merge(withSection, true).text).toBe(withSection);
   });
 
+  it('does not close a fence on a line with text after the delimiters, which is still content', () => {
+    const example = '~~~md\n~~~example\n<!-- channelvault:begin -->\nmine\n<!-- channelvault:end -->\n~~~\n';
+    expect(merge(example, true)).toEqual({ text: `${example}\n${section}`, action: 'appended' });
+  });
+
   it('finds a section behind a byte-order mark, and keeps the mark', () => {
     const { text, action } = merge(`\uFEFF${section.replace('## Mirth configuration', '## Old')}`, true);
     expect(action).toBe('replaced');

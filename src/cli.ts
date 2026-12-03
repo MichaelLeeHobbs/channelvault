@@ -2758,12 +2758,13 @@ addJsonFlag(
 ).action(async (dir: string, flags: JsonFlags & { workspace?: string; file: string; claudeSettings: boolean; force?: boolean }) => {
   const { root, workspace } = initFolders(dir, flags.workspace, 'the instructions can only name a tree in the repository agents start in');
   const agentsFile = path.resolve(workspace, flags.file);
-  if (!isWithin(agentsFile, workspace) || samePath(agentsFile, workspace)) fail(`--file ${flags.file} is not a file inside the workspace ${workspace}`, 'file-outside-workspace');
-  if (existsSync(agentsFile) && statSync(agentsFile).isDirectory()) fail(`${agentsFile} is a folder; --file names the instructions file`, 'file-outside-workspace');
+  // Written through a link (CLAUDE.md -> AGENTS.md is common), so the link stays a link; checked after following it.
+  const target = await canonical(agentsFile);
+  const realWorkspace = await canonical(workspace);
+  if (!isWithin(target, realWorkspace) || samePath(target, realWorkspace)) fail(`--file ${flags.file} is not a file inside the workspace ${workspace} (links followed)`, 'file-outside-workspace');
+  if (existsSync(target) && statSync(target).isDirectory()) fail(`${agentsFile} is a folder; --file names the instructions file`, 'file-outside-workspace');
   const command = await cliCommand(workspace);
   const section = agentsSection({ tree: relativeTree(workspace, root), command, version: VERSION });
-  // Through a link (CLAUDE.md -> AGENTS.md is common), so the link stays a link.
-  const target = existsSync(agentsFile) ? await canonical(agentsFile) : agentsFile;
   const existing = existsSync(target) ? await readFile(target, 'utf8') : null;
   const merged = mergeSection(existing, section, AGENTS_SECTION, flags.force === true, agentsFile);
   const settingsFile = flags.claudeSettings ? path.join(workspace, '.claude', 'settings.json') : null;

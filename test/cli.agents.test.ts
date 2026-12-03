@@ -125,6 +125,21 @@ describe('init-agents', () => {
     expect(await readFile(agentsFile(), 'utf8')).toContain('<!-- channelvault:begin');
   });
 
+  it.skipIf(process.platform === 'win32')('refuses a link that leads outside the workspace, dangling or not, and leaves its target alone', async () => {
+    const { symlink } = await import('node:fs/promises');
+    const outside = path.join(dir, 'outside.md');
+    await mkdir(tree, { recursive: true });
+    await writeFile(outside, 'not yours\n');
+    await symlink(outside, path.join(tree, 'AGENTS.md'));
+    await symlink(path.join(dir, 'missing.md'), path.join(tree, 'CLAUDE.md'));
+    for (const file of ['AGENTS.md', 'CLAUDE.md']) {
+      const r = await run(['init-agents', tree, '--file', file, '--no-claude-settings']);
+      expect(r.stderr).toContain('error: [file-outside-workspace]');
+    }
+    expect(await readFile(outside, 'utf8')).toBe('not yours\n');
+    expect(existsSync(path.join(dir, 'missing.md'))).toBe(false);
+  });
+
   it('refuses damaged markers and leaves the file alone', async () => {
     await writeFile(agentsFile(), '# Repo\n<!-- channelvault:begin -->\nhalf a section\n');
     const r = await run(['init-agents', tree, '--workspace', dir, '--force']);
