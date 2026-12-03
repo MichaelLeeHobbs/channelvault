@@ -32,7 +32,8 @@ const channelActions = Object.fromEntries(STATE_ACTIONS.map((action): [string, C
   examples: [
     { run: `channelvault channel ${action} ./mirth "ADT Router" "Lab Router" --profile prod --plan-only`, note: 'current and target states; changes nothing' },
     { run: `channelvault channel ${action} ./mirth "ADT Router" "Lab Router" --profile prod`, note: `${CHANNEL_NOTE[action]} (asks first)` },
-    { run: `channelvault channel ${action} ./mirth "ADT Router" --profile prod --plan-only --json` },
+    { run: `channelvault channel ${action} ./mirth "ADT Router" --profile prod --plan-only --json`, note: 'the plan as JSON, with its planHash' },
+    { run: `channelvault channel ${action} ./mirth "ADT Router" --profile prod --expect-plan "$PLAN_HASH"`, note: 'act only if the plan is unchanged' },
   ],
   exitCodes: CHANNEL_EXIT,
   readme: 'channel-runtime-state',
@@ -89,7 +90,8 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
       { run: 'channelvault push ./mirth --profile prod --plan-only', note: 'the plan and what would stop it; changes nothing' },
       { run: 'channelvault push ./mirth --profile prod --channel "ADT Router" --deploy', note: 'one channel, then redeploy it' },
       { run: 'channelvault push ./mirth --profile prod --deploy-new', note: 'redeploy what changed and deploy the channels the push creates' },
-      { run: 'channelvault push ./mirth --plan-only --json' },
+      { run: 'channelvault push ./mirth --plan-only --json', note: 'the plan as JSON, with its planHash' },
+      { run: 'channelvault push ./mirth --profile prod --expect-plan "$PLAN_HASH"', note: 'push only if the plan is still the one reviewed (asks first)' },
     ],
     exitCodes: [
       [0, 'pushed, or nothing to push; --plan-only, even with wouldStop reasons'],
@@ -102,6 +104,7 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
       { run: 'channelvault backup --profile prod', note: '~/.channelvault/backups/<server>-<UTC time>.xml' },
       { run: 'channelvault backup --profile prod --out before-upgrade.xml', note: 'exactly this file (no rotation)' },
       { run: 'channelvault backup --profile prod --keep 20', note: 'keep the newest 20 of this server' },
+      { run: 'channelvault backup --profile prod --json', note: 'the file written, as JSON; never its contents' },
     ],
     readme: 'backups',
   },

@@ -61,6 +61,7 @@ import {
   type Scope,
 } from './push/index.js';
 import { applyPlan, deployChannels, refreshRevisions } from './push/apply.js';
+import { PLAN_HASH, planHash, planHashKey, scopedResources, wholeServerResources } from './push/planHash.js';
 import {
   baselineAfterPush,
   configMapBaseline,
@@ -225,6 +226,30 @@ function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
+/** Under a write's --json, stdout carries only the document, so the lines people read move to stderr. */
+let humanOut: NodeJS.WritableStream = process.stdout;
+
+function say(text: string): void {
+  humanOut.write(text);
+}
+
+/** A write's --json and --expect-plan, checked before anything connects. `command` is `push` or `channel <action>`. */
+function writeJsonFlags(flags: JsonFlags & { planOnly?: boolean; yes?: boolean; expectPlan?: string }, command: string): void {
+  if (flags.json && !flags.planOnly && !flags.yes) fail(`--json needs --plan-only, or --yes for the write: a prompt would mix with the document`, 'flag-conflict');
+  if (flags.expectPlan !== undefined) {
+    if (flags.planOnly) fail('--expect-plan is for the write; --plan-only prints the plan hash to pass it', 'flag-conflict');
+    if (!PLAN_HASH.test(flags.expectPlan)) fail(`--expect-plan takes the 64-character planHash that \`${command} --plan-only\` prints`, 'bad-plan-hash');
+  }
+  if (flags.json && !flags.planOnly) humanOut = process.stderr;
+}
+
+/** Refuse a write whose plan is not the one reviewed. */
+function assertExpectedPlan(expected: string | undefined, actual: string, command: string): void {
+  if (expected === undefined || expected === actual) return;
+  fail(`the plan is not the one reviewed (expected ${expected}, now ${actual}); nothing was changed. The tree, the server or the flags changed since, or it was planned on another machine: ` +
+    `run the same ${command} command with --plan-only in place of --expect-plan (the same flags and connection), review it, and pass its new planHash`, 'plan-stale');
+}
+
 // --- backups ------------------------------------------------------------------
 
 interface BackupFlags {
@@ -282,12 +307,16 @@ async function saveServerBackup(
   return file;
 }
 
+interface UndoBackup { file: string; undo: string }
+
 /** Before a push changes anything: a backup to undo it with, unless --no-backup. */
-async function backupBeforePush(client: MirthClientExt, conn: Connection, flags: BackupFlags & { overwriteConfigMap?: boolean; deploy?: boolean }): Promise<void> {
-  if (flags.backup === false) return;
+async function backupBeforePush(client: MirthClientExt, conn: Connection, flags: BackupFlags & { overwriteConfigMap?: boolean; deploy?: boolean }): Promise<UndoBackup | null> {
+  if (flags.backup === false) return null;
   const file = await saveServerBackup(client, await client.getServerConfigurationXml(), conn, flags);
-  process.stdout.write(`backed up the server to ${file} (undo with: ${undoCommand(file, conn, flags)})\n`);
+  const undo = undoCommand(file, conn, flags);
+  say(`backed up the server to ${file} (undo with: ${undo})\n`);
   printUndoLimits(conn, flags);
+  return { file, undo };
 }
 
 /** Literal arguments for the user's shell; never include a connection password. */
@@ -314,8 +343,8 @@ function undoCommand(file: string, conn: Connection, flags: BackupFlags & { over
 }
 
 function printUndoLimits(conn: Connection, flags: { deploy?: boolean }): void {
-  if (conn.passwordSource === '--pass') process.stdout.write('undo authentication: supply this server\'s password through MIRTH_PASS; it is omitted from the command\n');
-  if (flags.deploy) process.stdout.write('the undo restores saved configuration; runtime deployment state is not in the backup. Review targeted redeployment separately\n');
+  if (conn.passwordSource === '--pass') say('undo authentication: supply this server\'s password through MIRTH_PASS; it is omitted from the command\n');
+  if (flags.deploy) say('the undo restores saved configuration; runtime deployment state is not in the backup. Review targeted redeployment separately\n');
 }
 
 /** `host:port`, for telling people which server a backup came from. */
@@ -925,7 +954,7 @@ async function writeKnown(root: string, known: Known): Promise<void> {
  */
 function printNameChange(incoming: CanonicalConfig, current: CanonicalConfig): void {
   const [to, from] = [configuredName(incoming), configuredName(current)];
-  if (to !== from) process.stdout.write(`server name changes: ${from || '(none)'} -> ${to || '(none)'}\n`);
+  if (to !== from) say(`server name changes: ${from || '(none)'} -> ${to || '(none)'}\n`);
 }
 
 /** A plan as shown and reported: resource changes plus configuration-map keys. */
@@ -939,7 +968,7 @@ function printChanges(plan: ShownPlan): void {
   const kindLabel: Record<ShownPlan['changes'][number]['kind'], string> = {
     channel: 'channel', library: 'library', codeTemplate: 'code template', globalScripts: '', configMapKey: 'configuration-map key',
   };
-  for (const c of plan.changes) process.stdout.write(`  ${c.op.padEnd(6)}  ${`${kindLabel[c.kind]} ${c.label}`.trim()}\n`);
+  for (const c of plan.changes) say(`  ${c.op.padEnd(6)}  ${`${kindLabel[c.kind]} ${c.label}`.trim()}\n`);
 }
 
 /** Refuse conflicts and deletions unless the user opted in. */
@@ -976,7 +1005,7 @@ function reportPlanOnly(
   plan: ShownPlan,
   problems: string[],
   live: Live,
-  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; redeploy?: string[]; notRedeployed?: Array<{ name: string; reason: NotDeployedReason }> },
+  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; planHash?: string; redeploy?: string[]; notRedeployed?: Array<{ name: string; reason: NotDeployedReason }> },
 ): void {
   if (flags.json) {
     writeJson({
@@ -984,6 +1013,7 @@ function reportPlanOnly(
       mode: extra.mode,
       serverId: live.serverId,
       connection: connectionJson(live.conn, live.serverId, live.envFile),
+      ...(extra.planHash ? { planHash: extra.planHash } : {}),
       changes: plan.changes,
       conflicts: plan.conflicts,
       serverOnly: plan.serverOnly,
@@ -995,6 +1025,7 @@ function reportPlanOnly(
     return;
   }
   for (const p of problems) process.stdout.write(`a push would stop: ${p}\n`);
+  if (extra.planHash) process.stdout.write(`plan hash: ${extra.planHash} (pass it as --expect-plan to push exactly this plan)\n`);
   process.stdout.write('plan only: nothing was changed\n');
 }
 
@@ -1010,6 +1041,12 @@ interface Live {
 interface PushFlags extends ConnectionFlags, BackupFlags, JsonFlags {
   /** --plan-only: report the plan and what would stop it; change nothing. */
   planOnly?: boolean;
+  expectPlan?: string;
+  channel?: string[];
+  library?: string[];
+  globalScripts?: boolean;
+  wholeServer?: boolean;
+  ignoreOrigin?: boolean;
   allowDeletes?: boolean;
   deploy?: boolean;
   deployNew?: boolean;
@@ -1020,6 +1057,46 @@ interface PushFlags extends ConnectionFlags, BackupFlags, JsonFlags {
   configMapKey?: string[];
   pause?: string[];
 }
+
+/** The flags that change what a push does, as they go into its plan hash. */
+function pushDecisionFlags(flags: PushFlags): Json {
+  return {
+    channel: flags.channel ?? null,
+    library: flags.library ?? null,
+    globalScripts: flags.globalScripts === true,
+    configMapKey: flags.configMapKey ?? null,
+    wholeServer: flags.wholeServer === true,
+    overwriteConfigMap: flags.overwriteConfigMap === true,
+    allowDeletes: flags.allowDeletes === true,
+    deploy: flags.deploy === true,
+    deployNew: flags.deployNew === true,
+    deployAll: flags.deployAll === true,
+    force: flags.force === true,
+    ignoreOrigin: flags.ignoreOrigin === true,
+    backup: flags.backup !== false,
+    pause: flags.pause ?? null,
+  };
+}
+
+/** What a real `push --json` reports, after the connection and plan hash. */
+interface PushResult {
+  mode: 'scoped' | 'whole-server';
+  planHash: string;
+  pushed: number;
+  changes: Array<Change | ConfigMapChange>;
+  backup: UndoBackup | null;
+  /** Scoped push with --deploy; null otherwise. */
+  deploy: { deployed: string[]; notDeployed: Array<{ name: string; reason: NotDeployedReason }>; failed: Array<{ name: string; error: string }> } | null;
+  /** Whole-server push: resources the tree never had, which the replace deleted. */
+  deleted?: string[];
+  /** Whole-server push: the top-level sections it replaced besides channels, libraries and templates. */
+  replaced?: string[];
+  /** Whole-server push: true with --deploy, where Mirth redeploys every channel as part of the replace. */
+  redeployAll?: boolean;
+  /** Tree files the push refreshed, to commit with the change (paths from the repository root). */
+  baselineFiles: string[];
+}
+
 
 const mapKeyLabel = (key: string): string => `configuration-map key "${key}"`;
 
@@ -1068,7 +1145,7 @@ async function pushConfigMapKeys(
   }
   const next = baselineAfterPush(baseline, after, changed);
   if (next) await recordConfigMapBaseline(serverId, next);
-  process.stdout.write(`saved ${changed.length} configuration-map key(s): ${changed.join(', ')}\n`);
+  say(`saved ${changed.length} configuration-map key(s): ${changed.join(', ')}\n`);
 }
 
 async function scopedPush(
@@ -1079,7 +1156,7 @@ async function scopedPush(
   target: string,
   flags: PushFlags,
   live: Live,
-): Promise<void> {
+): Promise<PushResult | undefined> {
   const remote = await client.getServerConfiguration();
   const known = await readKnown(root);
   const plan = planPush(local, remote, scope, known);
@@ -1113,51 +1190,71 @@ async function scopedPush(
   if (pausedAndRedeployed.length) {
     problems.push(`--pause names channels this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
   }
+  const notRedeployedPlan = deploys.skipped.map((s) => ({ name: nameOf(s.id), reason: s.reason }));
+  const hash = planHash(await planHashKey(), {
+    v: 1,
+    command: 'push',
+    mode: 'scoped',
+    serverId: live.serverId,
+    flags: pushDecisionFlags(flags),
+    changes: shown.changes as unknown as Json,
+    conflicts: shown.conflicts,
+    serverOnly: shown.serverOnly,
+    notPushed: shown.notPushed,
+    deploy: { deploy: toDeploy, fresh: deploys.fresh, skipped: deploys.skipped },
+    pause: (live.pause?.rows ?? null) as unknown as Json,
+    wouldStop: problems,
+    resources: scopedResources(shown.changes, local, remote),
+  });
 
   if (flags.planOnly && flags.json) {
-    const redeploy = flags.deploy
-      ? { redeploy: toDeploy.map(nameOf), notRedeployed: deploys.skipped.map((s) => ({ name: nameOf(s.id), reason: s.reason })) }
-      : {};
-    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', ...redeploy });
-    return;
+    const redeploy = flags.deploy ? { redeploy: toDeploy.map(nameOf), notRedeployed: notRedeployedPlan } : {};
+    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash, ...redeploy });
+    return undefined;
   }
   if (shown.changes.length === 0) {
-    process.stdout.write(`nothing to push: ${target} already matches the tree\n`);
+    say(`nothing to push: ${target} already matches the tree\n`);
   } else {
-    process.stdout.write(`Push to ${target}:\n`);
+    say(`Push to ${target}:\n`);
     printChanges(shown);
     const created = toDeploy.filter((id) => createdIds.has(id));
     const redeployed = toDeploy.filter((id) => !createdIds.has(id));
-    if (created.length > 0) process.stdout.write(`then deploy (new): ${created.map(nameOf).join(', ')}\n`);
-    if (redeployed.length > 0) process.stdout.write(`then redeploy: ${redeployed.map(nameOf).join(', ')}\n`);
+    if (created.length > 0) say(`then deploy (new): ${created.map(nameOf).join(', ')}\n`);
+    if (redeployed.length > 0) say(`then redeploy: ${redeployed.map(nameOf).join(', ')}\n`);
     const notDeployed = skippedFor('not-deployed');
-    if (notDeployed.length > 0) process.stdout.write(`not redeployed (not deployed on the server now): ${notDeployed.join(', ')}\n`);
+    if (notDeployed.length > 0) say(`not redeployed (not deployed on the server now): ${notDeployed.join(', ')}\n`);
     const disabled = skippedFor('disabled');
-    if (disabled.length > 0) process.stdout.write(`not deployed (disabled): ${disabled.join(', ')}\n`);
+    if (disabled.length > 0) say(`not deployed (disabled): ${disabled.join(', ')}\n`);
     const pausedOnly = skippedFor('paused');
-    if (pausedOnly.length > 0) process.stdout.write(`not redeployed (paused by --pause, not changed): ${pausedOnly.join(', ')}\n`);
+    if (pausedOnly.length > 0) say(`not redeployed (paused by --pause, not changed): ${pausedOnly.join(', ')}\n`);
   }
   if (plan.notPushed.length > 0) {
     const mapHint = plan.notPushed.includes('configurationMap') ? ', or --config-map-key for named configuration-map keys' : '';
-    process.stdout.write(`not pushed (differs; use --whole-server${mapHint}): ${plan.notPushed.join(', ')}\n`);
+    say(`not pushed (differs; use --whole-server${mapHint}): ${plan.notPushed.join(', ')}\n`);
   }
-  if (mapPlan.unchanged.length > 0) process.stdout.write(`configuration-map keys already as in the tree: ${mapPlan.unchanged.join(', ')}\n`);
+  if (mapPlan.unchanged.length > 0) say(`configuration-map keys already as in the tree: ${mapPlan.unchanged.join(', ')}\n`);
   if (mapKeys.length > 0) {
     const others = otherDifferingKeys(local, remote, mapKeys);
-    if (others.length > 0) process.stdout.write(`other configuration-map keys differ (not pushed): ${others.join(', ')}\n`);
+    if (others.length > 0) say(`other configuration-map keys differ (not pushed): ${others.join(', ')}\n`);
   }
   if (plan.serverOnly.length > 0) {
-    process.stdout.write(`left alone (created on the server since the last pull; pull to get them): ${plan.serverOnly.join(', ')}\n`);
+    say(`left alone (created on the server since the last pull; pull to get them): ${plan.serverOnly.join(', ')}\n`);
   }
   if (flags.planOnly) {
-    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped' });
-    return;
+    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash });
+    return undefined;
   }
+  assertExpectedPlan(flags.expectPlan, hash, 'push');
   if (problems.length > 0) fail(problems.join('\n'));
-  if (shown.changes.length === 0) return;
+  const result: PushResult = {
+    mode: 'scoped', planHash: hash, pushed: 0, changes: [], backup: null,
+    deploy: flags.deploy ? { deployed: [], notDeployed: notRedeployedPlan, failed: [] } : null,
+    baselineFiles: [],
+  };
+  if (shown.changes.length === 0) return result;
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
-    return;
+    return undefined;
   }
 
   // The prompt may have been open for a while: re-check that nothing in the
@@ -1172,7 +1269,7 @@ async function scopedPush(
   // Apply against the fresh snapshot, so whatever is sent for resources
   // outside the plan (the rest of the library list) is the server's latest.
   // The undo has to put the map back too.
-  await backupBeforePush(client, live.conn, { ...flags, overwriteConfigMap: mapChanged.length > 0 });
+  result.backup = await backupBeforePush(client, live.conn, { ...flags, overwriteConfigMap: mapChanged.length > 0 });
   const afterBackup = await client.getServerConfiguration();
   const changedDuringBackup = [...configMapMoved(mapKeys, fresh, afterBackup).map(mapKeyLabel), ...changedSince(plan, fresh, afterBackup)];
   if (!flags.force && changedDuringBackup.length) {
@@ -1182,7 +1279,7 @@ async function scopedPush(
   await live.pause?.pause();
   // Before the resources: a channel saved or redeployed by this push may read the new key.
   if (mapChanged.length > 0) await pushConfigMapKeys(client, local, afterBackup, mapKeys, mapChanged, mapBaseline, live.serverId, flags);
-  const result = await applyPlan(client, plan, local, afterBackup, scope, { force: flags.force === true });
+  const applied = await applyPlan(client, plan, local, afterBackup, scope, { force: flags.force === true });
   // Record the server's new revisions even after a partial failure, so the
   // resources that did go through don't read as conflicts next time. The
   // baseline is local bookkeeping: failing to refresh it does not stop the
@@ -1195,23 +1292,23 @@ async function scopedPush(
     after = await client.getServerConfiguration();
   } catch (err) {
     baselineError = `could not read the server configuration back: ${err instanceof Error ? err.message : String(err)}. ${exportBrokenHint(flags)}`;
-    ({ changed: changedAgain, unverified } = await changedAgainSingly(client, result.applied, local));
+    ({ changed: changedAgain, unverified } = await changedAgainSingly(client, applied.applied, local));
   }
   if (after) {
     try {
       const refreshedLibraries: Change[] = librariesOf(local)
-        .filter(l => result.touchedIds.has(String(l['id'])))
+        .filter(l => applied.touchedIds.has(String(l['id'])))
         .map(l => ({ kind: 'library', op: 'update', id: String(l['id']), label: String(l['name']) }));
-      const membershipSent = result.sentLibraries
-        ? { ...local, codeTemplateLibraries: { codeTemplateLibrary: result.sentLibraries } }
+      const membershipSent = applied.sentLibraries
+        ? { ...local, codeTemplateLibraries: { codeTemplateLibrary: applied.sentLibraries } }
         : local;
       const saved = after;
-      changedAgain = [...new Set([...result.applied, ...refreshedLibraries]
+      changedAgain = [...new Set([...applied.applied, ...refreshedLibraries]
         .filter(c => !savedChangeMatches(c, c.kind === 'library' ? membershipSent : local, saved))
         .map(c => c.label))];
       if (changedAgain.length === 0) {
-        if (result.touchedIds.size > 0) await refreshRevisions(root, after, result.touchedIds);
-        if (known) await writeKnown(root, knownAfterPush(known, result.applied, result.touchedIds, after));
+        if (applied.touchedIds.size > 0) await refreshRevisions(root, after, applied.touchedIds);
+        if (known) await writeKnown(root, knownAfterPush(known, applied.applied, applied.touchedIds, after));
       }
     } catch (err) {
       baselineError = err instanceof Error ? err.message : String(err);
@@ -1221,45 +1318,53 @@ async function scopedPush(
     ? `\n${toDeploy.length} channel(s) NOT redeployed: ${toDeploy.map(nameOf).join(', ')}; redeploy them from the Administrator once the server is as intended`
     : '';
   const againNote = changedAgain.length > 0 ? `\nchanged again after saving (pull and review before retrying): ${changedAgain.join(', ')}` : '';
-  if (result.failed) {
+  if (applied.failed) {
     if (baselineError) process.stderr.write(`warning: could not refresh the local sync baseline: ${scrubKnown(baselineError)}\n`);
-    const { change, error } = result.failed;
-    fail(`applied ${result.applied.length + mapChanged.length} of ${shown.changes.length}; ${change.op} ${change.label} failed: ${error}${againNote}${notRedeployed}`);
+    const { change, error } = applied.failed;
+    fail(`applied ${applied.applied.length + mapChanged.length} of ${shown.changes.length}; ${change.op} ${change.label} failed: ${error}${againNote}${notRedeployed}`);
   }
   // Someone else's edit landed on a pushed resource; a redeploy would put it live unreviewed.
   if (changedAgain.length > 0) {
-    fail(`applied ${result.applied.length + mapChanged.length} change(s), but these changed again after saving: ${changedAgain.join(', ')}; pull and review before retrying${notRedeployed}${baselineError ? `\n${baselineError}` : ''}`);
+    fail(`applied ${applied.applied.length + mapChanged.length} change(s), but these changed again after saving: ${changedAgain.join(', ')}; pull and review before retrying${notRedeployed}${baselineError ? `\n${baselineError}` : ''}`);
   }
-  process.stdout.write(`pushed ${result.applied.length + mapChanged.length} change(s)\n`);
+  result.pushed = applied.applied.length + mapChanged.length;
+  result.changes = [...mapPlan.changes, ...applied.applied];
+  say(`pushed ${result.pushed} change(s)\n`);
 
-  if (toDeploy.length > 0) {
+  if (toDeploy.length > 0 && result.deploy) {
     // A single GET /channels/{id} makes Mirth add the channel's tags to its later
     // configuration exports (seen on 4.5.2), so the next pull would differ: read
     // the export taken after the save, and single channels only without one.
     const saved = after ? new Map(channelsOf(after).map((c) => [String(c['id']), c] as const)) : undefined;
     const readChannel = async (id: string) => (saved ? saved.get(id) : client.getChannel(id));
     const { deployed, skipped, disabled, failures } = await deployChannels(client, toDeploy, nameOf, createdIds, readChannel);
-    process.stdout.write(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
-    if (disabled.length) process.stdout.write(`deploy skipped (disabled on the server now): ${disabled.join(', ')}\n`);
-    if (skipped.length) process.stdout.write(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);
-    for (const f of failures) process.stderr.write(`deploy failed: ${f.name}: ${scrubKnown(f.error)}\n`);
+    const failed = failures.map((f) => ({ name: f.name, error: scrubKnown(f.error) }));
+    result.deploy.deployed = deployed;
+    result.deploy.notDeployed.push(...disabled.map((name) => ({ name, reason: 'disabled' as const })), ...skipped.map((name) => ({ name, reason: 'not-deployed' as const })));
+    result.deploy.failed = failed;
+    say(`deployed ${deployed.length} of ${toDeploy.length} channel(s)\n`);
+    if (disabled.length) say(`deploy skipped (disabled on the server now): ${disabled.join(', ')}\n`);
+    if (skipped.length) say(`redeploy skipped (no longer deployed): ${skipped.join(', ')}\n`);
+    for (const f of failed) process.stderr.write(`deploy failed: ${f.name}: ${f.error}\n`);
     if (failures.length > 0) process.exitCode = 1;
   }
   if (baselineError) {
     const note = unverified.length > 0 ? `\nnot checked after saving (these cannot be read one at a time): ${unverified.join(', ')}` : '';
-    fail(`pushed ${result.applied.length + mapChanged.length} change(s), but could not refresh the local sync baseline: ${baselineError}${note}`);
+    fail(`pushed ${result.pushed} change(s), but could not refresh the local sync baseline: ${baselineError}${note}`);
   }
-  printCommitHint(root);
+  result.baselineFiles = printCommitHint(root);
+  return result;
 }
 
 /** After a push the tree's revisions and channelvault.json change; name them, since they belong in the same commit. */
-function printCommitHint(root: string): void {
+function printCommitHint(root: string): string[] {
   let files: string[] | null;
   try { files = changedPaths(root); }
-  catch { return; }
-  if (!files?.length) return;
+  catch { return []; }
+  if (!files?.length) return [];
   const shown = files.length > 10 ? [...files.slice(0, 10), `and ${files.length - 10} more`] : files;
-  process.stdout.write(`commit the refreshed baseline with your change (paths from the repository root): ${shown.join(', ')}\n`);
+  say(`commit the refreshed baseline with your change (paths from the repository root): ${shown.join(', ')}\n`);
+  return files;
 }
 
 function exportBrokenHint(flags: BackupFlags): string {
@@ -1308,42 +1413,57 @@ async function wholeServerPush(
   target: string,
   flags: PushFlags,
   live: Live,
-): Promise<void> {
+): Promise<PushResult | undefined> {
   const remote = await client.getServerConfiguration();
   const known = await readKnown(root);
   const plan = planPush(local, remote, {}, known, { wholeReplace: true });
   const problems = [...await bindingProblems(root, live.serverId), ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
+  const hash = planHash(await planHashKey(), {
+    v: 1,
+    command: 'push',
+    mode: 'whole-server',
+    serverId: live.serverId,
+    flags: pushDecisionFlags(flags),
+    changes: plan.changes as unknown as Json,
+    conflicts: plan.conflicts,
+    serverOnly: plan.serverOnly,
+    notPushed: plan.notPushed,
+    pause: (live.pause?.rows ?? null) as unknown as Json,
+    wouldStop: problems,
+    resources: wholeServerResources(local, remote),
+  });
   if (flags.planOnly && flags.json) {
-    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server' });
-    return;
+    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash });
+    return undefined;
   }
   const s = summarize(local);
-  process.stdout.write(
+  say(
     `Replace the ENTIRE server configuration at ${target} (${s.channels} channels, ${s.codeTemplates} code templates` +
       `${flags.deploy ? ', then redeploy all channels' : ''}).\n`,
   );
   printNameChange(local, remote);
   if (plan.changes.length > 0) {
-    process.stdout.write('Channel, library and template changes:\n');
+    say('Channel, library and template changes:\n');
     printChanges(plan);
   }
   // A full replace also deletes what the server has and the tree never had
   // (created since the pull). That is both a deletion and someone else's
   // work: it needs --allow-deletes and --force, and the preview names it.
-  for (const r of plan.serverOnly) process.stdout.write(`  delete  ${r} (created on the server since the last pull)\n`);
+  for (const r of plan.serverOnly) say(`  delete  ${r} (created on the server since the last pull)\n`);
   // Mirth keeps its own configuration map unless told to overwrite it.
   const keptMap = plan.notPushed.includes('configurationMap') && !flags.overwriteConfigMap;
   const replaced = plan.notPushed.filter((k) => !(keptMap && k === 'configurationMap'));
-  if (replaced.length > 0) process.stdout.write(`also replaced: ${replaced.join(', ')}\n`);
-  if (keptMap) process.stdout.write('configuration map differs but is kept (--overwrite-config-map replaces it)\n');
+  if (replaced.length > 0) say(`also replaced: ${replaced.join(', ')}\n`);
+  if (keptMap) say('configuration map differs but is kept (--overwrite-config-map replaces it)\n');
   if (flags.planOnly) {
-    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server' });
-    return;
+    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash });
+    return undefined;
   }
+  assertExpectedPlan(flags.expectPlan, hash, 'push');
   if (problems.length > 0) fail(problems.join('\n'));
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
-    return;
+    return undefined;
   }
   // The preview was made from `remote`; anything changed since would be
   // overwritten without having been shown.
@@ -1356,7 +1476,7 @@ async function wholeServerPush(
   if (!flags.allowDeletes && (freshPlan.serverOnly.length > 0 || freshPlan.changes.some(c => c.op === 'delete'))) {
     fail('the replace now deletes resources from the server; review the new plan and pass --allow-deletes');
   }
-  await backupBeforePush(client, live.conn, flags);
+  const backup = await backupBeforePush(client, live.conn, flags);
   const afterBackup = await client.getServerConfiguration();
   if (!sameServerConfig(fresh, afterBackup) && !flags.force) fail('the server changed during backup; pull and try again');
   const finalPlan = planPush(local, afterBackup, {}, known, { wholeReplace: true });
@@ -1383,8 +1503,19 @@ async function wholeServerPush(
   await refreshRevisions(root, after, new Set([...Object.keys(ids.channels), ...Object.keys(ids.libraries), ...Object.keys(ids.codeTemplates)]));
   if (known) await writeKnown(root, resourceIds(after));
   if (flags.overwriteConfigMap) await recordConfigMapBaseline(live.serverId, configMapBaseline(after));
-  process.stdout.write(`pushed ${root} -> ${target}\n`);
-  printCommitHint(root);
+  say(`pushed ${root} -> ${target}\n`);
+  return {
+    mode: 'whole-server',
+    planHash: hash,
+    pushed: finalPlan.changes.length + finalPlan.serverOnly.length,
+    changes: finalPlan.changes,
+    deleted: finalPlan.serverOnly,
+    replaced: finalPlan.notPushed.filter((k) => flags.overwriteConfigMap || k !== 'configurationMap'),
+    backup,
+    deploy: null,
+    redeployAll: flags.deploy === true,
+    baselineFiles: printCommitHint(root),
+  };
 }
 
 // --- channel state --------------------------------------------------------------
@@ -1411,7 +1542,7 @@ const busyProblem = (plan: StatePlan): string[] =>
   plan.busy.length ? [`channels in transition: ${plan.busy.join(', ')}; wait for them to settle and try again`] : [];
 
 function printStateRows(action: StateAction, rows: StateRow[]): void {
-  for (const r of rows) process.stdout.write(`  ${(r.change ? action : 'skip').padEnd(6)}  ${r.name} (${r.change ? `${r.state} -> ${r.target}` : r.note})\n`);
+  for (const r of rows) say(`  ${(r.change ? action : 'skip').padEnd(6)}  ${r.name} (${r.change ? `${r.state} -> ${r.target}` : r.note})\n`);
 }
 
 /** Never `--yes`, like the push undo: a person reviews it first. */
@@ -1431,13 +1562,15 @@ async function assertStatesUnchanged(client: MirthClientExt, action: StateAction
 
 interface StateFlags extends ConnectionFlags, JsonFlags {
   planOnly?: boolean;
+  expectPlan?: string;
   yes?: boolean;
 }
 
 async function changeChannelState(action: StateAction, dir: string, names: string[], flags: StateFlags): Promise<void> {
   const root = path.resolve(dir);
   assertTree(root);
-  if (flags.json && !flags.planOnly) fail('--json needs --plan-only');
+  const review = `channel ${action}`;
+  writeJsonFlags(flags, review);
   if (!flags.yes && !flags.planOnly && !process.stdin.isTTY) fail(`no terminal to confirm on; review with \`channel ${action} --plan-only\`, and pass --yes`);
   const conn = await selectConnection(root, flags, { write: !flags.planOnly });
   const target = targetOf(conn);
@@ -1445,22 +1578,38 @@ async function changeChannelState(action: StateAction, dir: string, names: strin
     const plan = await planOnServer(client, action, names);
     const binding = await bindingProblems(root, serverId);
     const busy = busyProblem(plan);
-    if (flags.json) {
-      writeJson({ action, target, serverId, connection: connectionJson(conn, serverId), channels: plan.rows, wouldStop: [...binding, ...busy] });
+    const hash = planHash(await planHashKey(), { v: 1, command: 'channel', action, serverId, channels: plan.rows as unknown as Json, wouldStop: [...binding, ...busy] });
+    const header = { action, target, serverId, connection: connectionJson(conn, serverId), planHash: hash };
+    if (flags.json && flags.planOnly) {
+      writeJson({ ...header, channels: plan.rows, wouldStop: [...binding, ...busy] });
       return;
     }
-    process.stdout.write(`${action[0]!.toUpperCase()}${action.slice(1)} on ${target}:\n`);
+    say(`${action[0]!.toUpperCase()}${action.slice(1)} on ${target}:\n`);
     printStateRows(action, plan.rows);
     if (flags.planOnly) {
       for (const p of [...binding, ...busy]) process.stdout.write(`would stop: ${p}\n`);
+      process.stdout.write(`plan hash: ${hash} (pass it as --expect-plan to apply exactly this plan)\n`);
       process.stdout.write('plan only: nothing was changed\n');
       return;
     }
+    assertExpectedPlan(flags.expectPlan, hash, review);
     if (binding.length) fail(binding.join('\n'));
     if (busy.length) fail(busy.join('\n'), 'channel-busy');
     const changes = plan.rows.filter(r => r.change);
+    const report = (applied: Applied, undo: string[]) => {
+      if (!flags.json) return;
+      writeJson({
+        ...header,
+        channels: plan.rows,
+        done: applied.done.map(r => r.name),
+        failed: applied.failed.map(f => ({ name: f.row.name, error: f.error })),
+        unverified: applied.unverified,
+        undo,
+      });
+    };
     if (changes.length === 0) {
-      process.stdout.write(`nothing to ${action}\n`);
+      say(`nothing to ${action}\n`);
+      report({ done: [], failed: [], unverified: false }, []);
       return;
     }
     if (!flags.yes && !(await confirm('Continue?'))) {
@@ -1469,16 +1618,19 @@ async function changeChannelState(action: StateAction, dir: string, names: strin
     }
     await assertStatesUnchanged(client, action, changes, 'nothing was changed');
     await assertBinding(client, root);
-    const { done, failed, unverified } = await applyState(client, action, changes);
-    process.stdout.write(`${PAST[action]} ${done.length} of ${changes.length} channel(s)${done.length ? `: ${done.map(r => r.name).join(', ')}` : ''}\n`);
+    const applied = await applyState(client, action, changes);
+    const { done, failed, unverified } = applied;
+    say(`${PAST[action]} ${done.length} of ${changes.length} channel(s)${done.length ? `: ${done.map(r => r.name).join(', ')}` : ''}\n`);
     for (const f of failed) process.stderr.write(`${action} failed: ${f.row.name}: ${f.error}\n`);
     if (unverified) process.stderr.write(`warning: could not read the channel states back, so the ${action} is not confirmed; check the dashboard\n`);
-    const [first, ...rest] = undoSteps(action, done).map(s => stateCommandLine(s.action, root, s.ids, conn));
+    const undo = undoSteps(action, done).map(s => stateCommandLine(s.action, root, s.ids, conn));
+    const [first, ...rest] = undo;
     if (first) {
-      process.stdout.write(`undo with: ${first}\n`);
-      for (const step of rest) process.stdout.write(`then: ${step}\n`);
+      say(`undo with: ${first}\n`);
+      for (const step of rest) say(`then: ${step}\n`);
       printUndoLimits(conn, {});
     }
+    report(applied, undo);
     if (failed.length > 0 || unverified) process.exitCode = 1;
   }, { quiet: flags.json });
 }
@@ -1536,6 +1688,8 @@ interface PauseDuringPush {
   rows: StateRow[];
   /** What stops the push: channels in transition. */
   problems: string[];
+  /** Channel names, for push --json; `stillPaused` may still be paused after resume(). */
+  outcome: { paused: string[]; resumed: string[]; stillPaused: string[] };
   /** Right before the push writes; throws unless every planned channel is paused (resume() puts back the ones that were). */
   pause(): Promise<void>;
   /** Resumes what pause() paused; reports failures instead of throwing, so the push's own error stands. */
@@ -1546,18 +1700,21 @@ async function pauseDuringPush(client: MirthClientExt, root: string, conn: Conne
   const plan = await planOnServer(client, 'pause', names);
   const changes = plan.rows.filter(r => r.change);
   let paused: StateRow[] = [];
+  const outcome: PauseDuringPush['outcome'] = { paused: [], resumed: [], stillPaused: [] };
   return {
     rows: plan.rows,
     problems: busyProblem(plan),
+    outcome,
     async pause() {
       if (changes.length === 0) return;
       await assertStatesUnchanged(client, 'pause', changes, 'nothing was paused or pushed');
       const { done, failed, unverified } = await applyState(client, 'pause', changes);
       // Unconfirmed ones too: resume() reads the state before touching any.
       paused = [...done, ...failed.map(f => f.row)];
+      outcome.paused = done.map(r => r.name);
       if (unverified) fail('paused the channels, but could not read their states back to confirm it; nothing was pushed');
       if (failed.length) fail(`could not pause ${failed.map(f => `${f.row.name} (${f.error})`).join(', ')}; nothing was pushed`);
-      process.stdout.write(`paused ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
+      say(`paused ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
     },
     async resume() {
       if (paused.length === 0) return;
@@ -1579,11 +1736,13 @@ async function pauseDuringPush(client: MirthClientExt, root: string, conn: Conne
         // Unknown states: ask Mirth to resume them all, which is harmless for a running channel.
       }
       const { done, failed, unverified } = toResume.length ? await applyState(client, 'resume', toResume) : { done: [], failed: [], unverified: false };
-      if (done.length) process.stdout.write(`${unverified ? 'asked Mirth to resume' : 'resumed'} ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
-      if (left.length) process.stdout.write(`not paused now, left as they are: ${left.join(', ')}\n`);
+      if (done.length) say(`${unverified ? 'asked Mirth to resume' : 'resumed'} ${done.length} channel(s): ${done.map(r => r.name).join(', ')}\n`);
+      if (left.length) say(`not paused now, left as they are: ${left.join(', ')}\n`);
       for (const r of busy) process.stderr.write(`resume skipped: ${r.name} is still changing state\n`);
       for (const f of failed) process.stderr.write(`resume failed: ${f.row.name}: ${f.error}\n`);
       const stuck = [...busy, ...failed.map(f => f.row), ...unverified ? done : []];
+      outcome.resumed = (unverified ? [] : done).map(r => r.name);
+      outcome.stillPaused = stuck.map(r => r.name);
       if (stuck.length) {
         process.stderr.write(`${stuck.length} channel(s) may still be paused${unverified ? ' (their states could not be read back)' : ''}: ${stuck.map(r => r.name).join(', ')}; ` +
           `resume them with: ${stateCommandLine('resume', root, stuck.map(r => r.id), conn)}\n`);
@@ -1744,25 +1903,12 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     .option('--overwrite-config-map', 'with --whole-server: also overwrite the configuration map', false)
     .option('--no-backup', 'skip the backup of the server taken before anything changes')
     .option('--pause <channel>', 'pause this channel (name or id) while pushing and deploying, then resume it; repeatable', collect)
-    .option('--plan-only', 'show what would be pushed and what would stop it; change nothing (no prompt)', false)
-    .option('--json', 'with --plan-only: print the plan as one JSON document', false)
+    .option('--plan-only', 'show what would be pushed, what would stop it and the plan hash; change nothing (no prompt)', false)
+    .option('--expect-plan <hash>', 'push only if the plan still has this hash (from --plan-only, made with the same flags); otherwise change nothing')
+    .option('--json', 'print the plan (with --plan-only) or the result (with --yes) as one JSON document', false)
     .option('-y, --yes', 'skip the confirmation prompt', false),
 ))).action(
-  async (
-    dir: string,
-    flags: PushFlags & EnvFlags & {
-      channel?: string[];
-      library?: string[];
-      globalScripts?: boolean;
-      allowDeletes?: boolean;
-      deploy?: boolean;
-      wholeServer?: boolean;
-      overwriteConfigMap?: boolean;
-      yes?: boolean;
-      force?: boolean;
-      ignoreOrigin?: boolean;
-    },
-  ) => {
+  async (dir: string, flags: PushFlags & EnvFlags) => {
     if (flags.wholeServer && (flags.channel || flags.library || flags.globalScripts || flags.configMapKey)) {
       fail('--whole-server replaces everything; it cannot be combined with --channel, --library, --global-scripts or --config-map-key');
     }
@@ -1776,7 +1922,7 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     }
     const root = path.resolve(dir);
     assertTree(root);
-    if (flags.json && !flags.planOnly) fail('--json needs --plan-only');
+    writeJsonFlags(flags, 'push');
     if (!flags.yes && !flags.planOnly && !process.stdin.isTTY) {
       fail('no terminal to confirm on; review with `push --plan-only` or `diff`, and pass --yes');
     }
@@ -1792,32 +1938,38 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
       : { channels: flags.channel, libraries: flags.library, globalScripts: flags.globalScripts };
     await withClient(conn, async (client, serverId) => {
       const pause = flags.pause ? await pauseDuringPush(client, root, conn, flags.pause) : undefined;
-      if (pause && !flags.json) {
-        process.stdout.write('Pause during the push, then resume:\n');
+      if (pause && !(flags.json && flags.planOnly)) {
+        say('Pause during the push, then resume:\n');
         printStateRows('pause', pause.rows);
       }
       const live: Live = { conn, serverId, envFile, ...(pause ? { pause } : {}) };
+      let result: PushResult | undefined;
       try {
-        if (flags.wholeServer) await wholeServerPush(client, root, config, target, flags, live);
-        else await scopedPush(client, root, config, scope, target, flags, live);
+        result = flags.wholeServer
+          ? await wholeServerPush(client, root, config, target, flags, live)
+          : await scopedPush(client, root, config, scope, target, flags, live);
       } finally {
         await pause?.resume();
+      }
+      if (result && flags.json) {
+        const { mode, planHash: hash, ...rest } = result;
+        writeJson({ target, mode, serverId, connection: connectionJson(conn, serverId, envFile), planHash: hash, ...rest, pause: pause ? pause.outcome : null });
       }
     }, { envFile, quiet });
   },
 );
 
-addBackupDirFlags(addConnectionFlags(
+addJsonFlag(addBackupDirFlags(addConnectionFlags(
   program
     .command('backup')
     .description('Save the server configuration as <server>-<UTC time>.xml in ~/.channelvault/backups (holds credentials in plain text)')
     .option('--out <file>', 'write to this file instead (no rotation)'),
-)).action(async (flags: ConnectionFlags & BackupFlags & { out?: string }) => {
+))).action(async (flags: ConnectionFlags & BackupFlags & JsonFlags & { out?: string }) => {
   const conn = await selectConnection(undefined, flags);
   const target = targetOf(conn);
-  const file = await withClient(conn, async (client) => {
+  const { file, serverId } = await withClient(conn, async (client, serverId) => {
     const text = await client.getServerConfigurationXml();
-    if (!flags.out) return saveServerBackup(client, text, conn, flags);
+    if (!flags.out) return { file: await saveServerBackup(client, text, conn, flags), serverId };
     const out = path.resolve(flags.out);
     parseBackup(text, 'the server configuration');
     if (existsSync(out)) fail(`${out} already exists; choose another name`);
@@ -1826,9 +1978,10 @@ addBackupDirFlags(addConnectionFlags(
     if (gitWouldCommit(out)) {
       process.stderr.write(`warning: git does not ignore ${out}, which holds credentials in plain text; add it to .gitignore\n`);
     }
-    return out;
-  });
-  process.stdout.write(`backed up ${target} to ${file}\n`);
+    return { file: out, serverId };
+  }, { quiet: flags.json });
+  if (flags.json) writeJson({ target, serverId, connection: connectionJson(conn, serverId), file });
+  else process.stdout.write(`backed up ${target} to ${file}\n`);
 });
 
 interface RestoreFlags extends ConnectionFlags, BackupFlags {
@@ -2022,8 +2175,9 @@ for (const action of STATE_ACTIONS) {
       .description(STATE_HELP[action])
       .argument('<dir>', "working-tree directory (selects the server and checks it is this tree's installation)")
       .argument('<channels...>', 'channel names or ids on the server, matched exactly')
-      .option('--plan-only', "list each channel's current and target state; change nothing (no prompt)", false)
-      .option('--json', 'with --plan-only: print the plan as one JSON document', false)
+      .option('--plan-only', "list each channel's current and target state and the plan hash; change nothing (no prompt)", false)
+      .option('--expect-plan <hash>', 'act only if the plan still has this hash (from --plan-only); otherwise change nothing')
+      .option('--json', 'print the plan (with --plan-only) or the result (with --yes) as one JSON document', false)
       .option('-y, --yes', 'skip the confirmation prompt', false),
   ).action((dir: string, names: string[], flags: StateFlags) => changeChannelState(action, dir, names, flags));
 }

@@ -690,6 +690,12 @@ export function resourceChanged(kind: Change['kind'], before: Obj | undefined, a
   return revisionOf(before) !== revisionOf(after) || !same(shape(before), shape(after));
 }
 
+/** What `resourceChanged` compares: the revision and the content without its volatile fields. */
+export function resourceState(kind: Change['kind'], o: Obj | undefined): Json {
+  if (!o) return null;
+  return { revision: revisionOf(o), content: (kind === 'library' ? libraryShape : stripVolatile)(o) };
+}
+
 /** Two server configurations hold the same data (ignoring the export `date`, which every GET changes). */
 export function sameServerConfig(a: CanonicalConfig, b: CanonicalConfig): boolean {
   const { date: _a, ...ra } = a;
