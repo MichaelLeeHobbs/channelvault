@@ -116,15 +116,26 @@ describe('push plan hash', () => {
 
     const again = await push('--yes', '--json', '--deploy');
     expect(again.status, again.stderr).toBe(0);
-    expect(json(again.stdout)).toMatchObject({ pushed: 0, changes: [], backup: null });
+    expect(json(again.stdout)).toMatchObject({ pushed: 0, changes: [], backup: null, deploy: { deployed: [], notDeployed: [], failed: [] } });
   });
 
-  it('covers --whole-server', async () => {
+  it('covers --whole-server, reporting what the replace deleted as well as changed', async () => {
     await edit('Alpha');
-    const hash = await planHashOf('--whole-server');
-    const r = await push('--yes', '--json', '--whole-server', '--expect-plan', hash);
+    (mirth.config['channels'] as { channel: unknown[] }).channel.push({ id: 'c9', name: 'Made on the server', revision: 1, exportData: { metadata: { enabled: true } } });
+    const args = ['--whole-server', '--force', '--allow-deletes'];
+    const hash = await planHashOf(...args);
+    const r = await push('--yes', '--json', ...args, '--expect-plan', hash);
     expect(r.status, r.stderr).toBe(0);
-    expect(json(r.stdout)).toMatchObject({ mode: 'whole-server', planHash: hash, redeployAll: false, deploy: null });
+    const out = json(r.stdout);
+    expect(out).toMatchObject({ mode: 'whole-server', planHash: hash, redeployAll: false, deploy: null, pushed: 2, deleted: [expect.stringContaining('Made on the server')] });
+    expect(out['changes']).toEqual([{ kind: 'channel', op: 'update', id: 'c1', label: 'Alpha' }]);
+  });
+
+  it('gives a different hash on a machine with another key, so a plan is pushed where it was reviewed', async () => {
+    await edit('Alpha');
+    const here = await planHashOf();
+    const other = await runCli(['push', tree, '--plan-only', '--json', '--no-https'], { ...env, CHANNELVAULT_CONFIG_DIR: path.join(dir, 'other-machine') });
+    expect(json(other.stdout)['planHash']).not.toBe(here);
   });
 
   it('refuses a malformed hash, --expect-plan with --plan-only, and a write --json without --yes, before connecting', async () => {

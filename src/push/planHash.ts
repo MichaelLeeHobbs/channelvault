@@ -4,8 +4,11 @@
  * reviewed. Mirth has no conditional save, so this closes the gap between
  * review and write, not the one between the last re-check and each save.
  */
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
+import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import * as path from 'node:path';
 
+import { configDir, ReasonError } from '../profiles.js';
 import type { CanonicalConfig, Json } from '../types.js';
 import { entryContent, type ConfigMapChange } from './configMap.js';
 import { findChannel, findTemplate, librariesOf, normalizeEolDeep, resourceState, type Change } from './index.js';
@@ -21,8 +24,45 @@ function stableJson(value: Json): string {
   return JSON.stringify(value);
 }
 
-export function planHash(value: Json): string {
-  return createHash('sha256').update(stableJson(normalizeEolDeep(value))).digest('hex');
+/**
+ * Keyed, because the hashed content holds secret values and the hash is printed:
+ * a plain digest would let anyone holding the rest of the tree test guesses of
+ * a weak env value offline.
+ */
+export function planHash(key: Buffer, value: Json): string {
+  return createHmac('sha256', key).update(stableJson(normalizeEolDeep(value))).digest('hex');
+}
+
+const KEY_FILE = 'plan-hash.key';
+
+/** This machine's plan-hash key, created owner-only on first use; a plan hashed with another key never matches. */
+export async function planHashKey(): Promise<Buffer> {
+  const file = path.join(configDir(), KEY_FILE);
+  const read = async (): Promise<Buffer | null> => {
+    let text: string;
+    try {
+      text = (await readFile(file, 'utf8')).trim();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+    if (!PLAN_HASH.test(text)) throw new ReasonError(`${file} is not a plan-hash key; delete it and plan again`, 'plan-key-invalid');
+    return Buffer.from(text, 'hex');
+  };
+  const existing = await read();
+  if (existing) return existing;
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  // Written in full beside it, then linked into place: a concurrent first use either wins or reads the winner's key, never a partial file.
+  const temp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await writeFile(temp, `${randomBytes(32).toString('hex')}\n`, { mode: 0o600 });
+    await link(temp, file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+  } finally {
+    await rm(temp, { force: true });
+  }
+  return (await read())!;
 }
 
 /**

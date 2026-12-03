@@ -61,7 +61,7 @@ import {
   type Scope,
 } from './push/index.js';
 import { applyPlan, deployChannels, refreshRevisions } from './push/apply.js';
-import { PLAN_HASH, planHash, scopedResources, wholeServerResources } from './push/planHash.js';
+import { PLAN_HASH, planHash, planHashKey, scopedResources, wholeServerResources } from './push/planHash.js';
 import {
   baselineAfterPush,
   configMapBaseline,
@@ -233,20 +233,21 @@ function say(text: string): void {
   humanOut.write(text);
 }
 
-/** A write's --json and --expect-plan, checked before anything connects. */
-function writeJsonFlags(flags: JsonFlags & { planOnly?: boolean; yes?: boolean; expectPlan?: string }, review: string): void {
-  if (flags.json && !flags.planOnly && !flags.yes) fail(`--json needs --plan-only, or --yes for the write: a prompt would mix with the document; review with \`${review}\``, 'flag-conflict');
+/** A write's --json and --expect-plan, checked before anything connects. `command` is `push` or `channel <action>`. */
+function writeJsonFlags(flags: JsonFlags & { planOnly?: boolean; yes?: boolean; expectPlan?: string }, command: string): void {
+  if (flags.json && !flags.planOnly && !flags.yes) fail(`--json needs --plan-only, or --yes for the write: a prompt would mix with the document`, 'flag-conflict');
   if (flags.expectPlan !== undefined) {
     if (flags.planOnly) fail('--expect-plan is for the write; --plan-only prints the plan hash to pass it', 'flag-conflict');
-    if (!PLAN_HASH.test(flags.expectPlan)) fail(`--expect-plan takes the 64-character planHash that \`${review}\` prints`, 'bad-plan-hash');
+    if (!PLAN_HASH.test(flags.expectPlan)) fail(`--expect-plan takes the 64-character planHash that \`${command} --plan-only\` prints`, 'bad-plan-hash');
   }
   if (flags.json && !flags.planOnly) humanOut = process.stderr;
 }
 
-/** Refuse a write whose plan is not the one reviewed: the tree, the server or the flags changed since. */
-function assertExpectedPlan(expected: string | undefined, actual: string, review: string): void {
+/** Refuse a write whose plan is not the one reviewed. */
+function assertExpectedPlan(expected: string | undefined, actual: string, command: string): void {
   if (expected === undefined || expected === actual) return;
-  fail(`the plan is not the one reviewed (expected ${expected}, now ${actual}); nothing was changed. The tree, the server or the flags changed since: review it again with \`${review}\``, 'plan-stale');
+  fail(`the plan is not the one reviewed (expected ${expected}, now ${actual}); nothing was changed. The tree, the server or the flags changed since, or it was planned on another machine: ` +
+    `run the same ${command} command with --plan-only in place of --expect-plan (the same flags and connection), review it, and pass its new planHash`, 'plan-stale');
 }
 
 // --- backups ------------------------------------------------------------------
@@ -1086,13 +1087,16 @@ interface PushResult {
   backup: UndoBackup | null;
   /** Scoped push with --deploy; null otherwise. */
   deploy: { deployed: string[]; notDeployed: Array<{ name: string; reason: NotDeployedReason }>; failed: Array<{ name: string; error: string }> } | null;
-  /** Whole-server push with --deploy: Mirth redeploys every channel as part of the replace. */
+  /** Whole-server push: resources the tree never had, which the replace deleted. */
+  deleted?: string[];
+  /** Whole-server push: the top-level sections it replaced besides channels, libraries and templates. */
+  replaced?: string[];
+  /** Whole-server push: true with --deploy, where Mirth redeploys every channel as part of the replace. */
   redeployAll?: boolean;
   /** Tree files the push refreshed, to commit with the change (paths from the repository root). */
   baselineFiles: string[];
 }
 
-const pushReview = (root: string): string => `channelvault push ${shellArgument(root)} --plan-only --json`;
 
 const mapKeyLabel = (key: string): string => `configuration-map key "${key}"`;
 
@@ -1187,7 +1191,7 @@ async function scopedPush(
     problems.push(`--pause names channels this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
   }
   const notRedeployedPlan = deploys.skipped.map((s) => ({ name: nameOf(s.id), reason: s.reason }));
-  const hash = planHash({
+  const hash = planHash(await planHashKey(), {
     v: 1,
     command: 'push',
     mode: 'scoped',
@@ -1240,9 +1244,13 @@ async function scopedPush(
     reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash });
     return undefined;
   }
-  assertExpectedPlan(flags.expectPlan, hash, pushReview(root));
+  assertExpectedPlan(flags.expectPlan, hash, 'push');
   if (problems.length > 0) fail(problems.join('\n'));
-  const result: PushResult = { mode: 'scoped', planHash: hash, pushed: 0, changes: [], backup: null, deploy: null, baselineFiles: [] };
+  const result: PushResult = {
+    mode: 'scoped', planHash: hash, pushed: 0, changes: [], backup: null,
+    deploy: flags.deploy ? { deployed: [], notDeployed: notRedeployedPlan, failed: [] } : null,
+    baselineFiles: [],
+  };
   if (shown.changes.length === 0) return result;
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
@@ -1323,9 +1331,6 @@ async function scopedPush(
   result.changes = [...mapPlan.changes, ...applied.applied];
   say(`pushed ${result.pushed} change(s)\n`);
 
-  if (flags.deploy) {
-    result.deploy = { deployed: [], notDeployed: notRedeployedPlan, failed: [] };
-  }
   if (toDeploy.length > 0 && result.deploy) {
     // A single GET /channels/{id} makes Mirth add the channel's tags to its later
     // configuration exports (seen on 4.5.2), so the next pull would differ: read
@@ -1413,7 +1418,7 @@ async function wholeServerPush(
   const known = await readKnown(root);
   const plan = planPush(local, remote, {}, known, { wholeReplace: true });
   const problems = [...await bindingProblems(root, live.serverId), ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
-  const hash = planHash({
+  const hash = planHash(await planHashKey(), {
     v: 1,
     command: 'push',
     mode: 'whole-server',
@@ -1454,7 +1459,7 @@ async function wholeServerPush(
     reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash });
     return undefined;
   }
-  assertExpectedPlan(flags.expectPlan, hash, pushReview(root));
+  assertExpectedPlan(flags.expectPlan, hash, 'push');
   if (problems.length > 0) fail(problems.join('\n'));
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
@@ -1502,8 +1507,10 @@ async function wholeServerPush(
   return {
     mode: 'whole-server',
     planHash: hash,
-    pushed: finalPlan.changes.length,
+    pushed: finalPlan.changes.length + finalPlan.serverOnly.length,
     changes: finalPlan.changes,
+    deleted: finalPlan.serverOnly,
+    replaced: finalPlan.notPushed.filter((k) => flags.overwriteConfigMap || k !== 'configurationMap'),
     backup,
     deploy: null,
     redeployAll: flags.deploy === true,
@@ -1562,7 +1569,7 @@ interface StateFlags extends ConnectionFlags, JsonFlags {
 async function changeChannelState(action: StateAction, dir: string, names: string[], flags: StateFlags): Promise<void> {
   const root = path.resolve(dir);
   assertTree(root);
-  const review = `channelvault channel ${action} ${[root, ...names].map(shellArgument).join(' ')} --plan-only --json`;
+  const review = `channel ${action}`;
   writeJsonFlags(flags, review);
   if (!flags.yes && !flags.planOnly && !process.stdin.isTTY) fail(`no terminal to confirm on; review with \`channel ${action} --plan-only\`, and pass --yes`);
   const conn = await selectConnection(root, flags, { write: !flags.planOnly });
@@ -1571,7 +1578,7 @@ async function changeChannelState(action: StateAction, dir: string, names: strin
     const plan = await planOnServer(client, action, names);
     const binding = await bindingProblems(root, serverId);
     const busy = busyProblem(plan);
-    const hash = planHash({ v: 1, command: 'channel', action, serverId, channels: plan.rows as unknown as Json, wouldStop: [...binding, ...busy] });
+    const hash = planHash(await planHashKey(), { v: 1, command: 'channel', action, serverId, channels: plan.rows as unknown as Json, wouldStop: [...binding, ...busy] });
     const header = { action, target, serverId, connection: connectionJson(conn, serverId), planHash: hash };
     if (flags.json && flags.planOnly) {
       writeJson({ ...header, channels: plan.rows, wouldStop: [...binding, ...busy] });
@@ -1915,7 +1922,7 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
     }
     const root = path.resolve(dir);
     assertTree(root);
-    writeJsonFlags(flags, pushReview(root));
+    writeJsonFlags(flags, 'push');
     if (!flags.yes && !flags.planOnly && !process.stdin.isTTY) {
       fail('no terminal to confirm on; review with `push --plan-only` or `diff`, and pass --yes');
     }
