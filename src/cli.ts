@@ -2750,6 +2750,20 @@ addJsonFlag(
   else process.stdout.write(`the tasks offer the profiles saved now (${names.join(', ')}); after adding one, rerun with --force\n`);
 });
 
+program
+  .command('mcp [root]')
+  .description('Serve channelvault to an AI agent over MCP on stdin and stdout: read tools, and writes that need a plan hash and a named profile. Every tree a tool reaches must be inside [root] (default: the current folder)')
+  .action(async (rootArg: string | undefined) => {
+    // Loaded here so the SDK costs nothing to every other command.
+    const { serveMcp } = await import('./mcp/server.js');
+    const root = path.resolve(rootArg ?? '.');
+    if (!existsSync(root)) fail(`${root} does not exist`, 'root-missing');
+    process.stderr.write(`channelvault ${VERSION} MCP server; trees must be inside ${root}\n`);
+    // Each tool runs this same CLI as a child; a debugger flag would make the child fight over the port.
+    const execArgv = process.execArgv.filter((a) => !a.startsWith('--inspect'));
+    await serveMcp({ root, version: VERSION, cli: { execPath: process.execPath, prefix: [...execArgv, process.argv[1]!] } });
+  });
+
 const profileCommand = program.command('profile').description(`Manage connection profiles (${path.join('~', '.channelvault', 'profiles.json')}; passwords in its credentials file)`);
 
 addJsonFlag(profileCommand.command('list').description('List the saved profiles (never their passwords)')).action(async (flags: JsonFlags) => {

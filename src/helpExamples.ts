@@ -191,6 +191,13 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     ],
     readme: 'vs-code-tasks',
   },
+  mcp: {
+    examples: [
+      { run: 'channelvault mcp', note: 'serve the trees in this folder to an MCP client, which starts this command itself (see the README for client set-up)' },
+      { run: 'channelvault mcp ~/mirth-config', note: 'serve the trees in that folder, for a client that cannot set the working folder' },
+    ],
+    readme: 'mcp-server',
+  },
   profile: {
     examples: [
       { run: 'channelvault profile add prod --host mirth-prod.internal --port 8443 --user deploy --dotenv ~/secrets/mirth-prod.env' },

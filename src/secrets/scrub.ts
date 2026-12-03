@@ -17,6 +17,28 @@ export function scrub(text: string, secrets: Iterable<string>): string {
 }
 
 /**
+ * `scrub` over every string value in a parsed JSON document; keys are left
+ * alone, so the shape survives. `keep` names top-level fields passed through
+ * whole: a short secret can occur inside a hash, id or path by chance, and
+ * scrubbing one would break what reads it back. Only the top level, so a nested
+ * field the server named the same way is still scrubbed. Keys under
+ * `attributes` are scrubbed too: there the server chooses the names (as in
+ * `redactDeep`).
+ */
+export function scrubDeep<T>(value: T, secrets: ReadonlySet<string>, keep: ReadonlySet<string> = new Set(), scrubKeys = false): T {
+  if (secrets.size === 0) return value;
+  if (typeof value === 'string') return scrub(value, secrets) as T;
+  if (Array.isArray(value)) return value.map((v: unknown) => scrubDeep(v, secrets)) as T;
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [
+      scrubKeys ? scrub(k, secrets) : k,
+      keep.has(k) ? v : scrubDeep(v, secrets, new Set(), !scrubKeys && k === 'attributes'),
+    ])) as T;
+  }
+  return value;
+}
+
+/**
  * Values to scrub from text the server wrote itself (logs, exceptions), where
  * any known value can turn up. The password has no length floor; env values
  * shorter than 3 characters and booleans are skipped, since they would redact

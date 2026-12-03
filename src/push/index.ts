@@ -404,7 +404,7 @@ export function librariesInSync(local: CanonicalConfig, remote: CanonicalConfig)
 }
 
 /** Channels a library's code is available to, per its include/enable/disable settings. */
-function channelsUsing(lib: Obj, allChannelIds: string[]): string[] {
+export function channelsUsing(lib: Obj, allChannelIds: string[]): string[] {
   const ids = (v: Json | undefined): string[] =>
     isObj(v) ? (Array.isArray(v['string']) ? v['string'] : v['string'] != null ? [v['string']] : []).map(String) : [];
   if (lib['includeNewChannels'] === true) {
