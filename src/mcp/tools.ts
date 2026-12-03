@@ -6,7 +6,8 @@ import { LEVELS, MAX_LIMIT, OUTCOMES } from '../logs.js';
 import { PLAN_HASH } from '../push/planHash.js';
 
 /**
- * `read`: changes nothing anywhere. `write`: changes the server or local
+ * `read`: changes nothing on the server (like the commands, it may take the
+ * tree's lock, and push_plan creates the plan-hash key). `write`: changes the server or local
  * files, and needs a typed profile; push and channel_state also a planHash.
  */
 export type Policy = 'read' | 'write';
@@ -26,7 +27,8 @@ const readProfile = z.string().min(1).optional().describe("connection profile; d
 const writeProfile = z.string().min(1).describe('connection profile, named explicitly: writes never take one the tree or environment picked');
 const planHash = z.string().regex(PLAN_HASH).describe('the planHash from the matching *_plan call, made with the same arguments; the write refuses [plan-stale] if the plan changed');
 const names = (what: string) => z.array(z.string().min(1)).min(1).describe(what);
-const limit = z.number().int().min(1).max(MAX_LIMIT).optional().describe(`most items, 1 to ${MAX_LIMIT} (default 100)`);
+// No bounds here: the CLI refuses an out-of-range limit as [bad-limit], the code agents already route on.
+const limit = z.number().int().optional().describe(`most items, 1 to ${MAX_LIMIT} (default 100)`);
 const since = z.string().min(1).optional().describe('a duration ago (30m, 1h, 2d) or an ISO 8601 date-time');
 
 /** `--name=value`, so a value starting with "-" can never read as another option. */
@@ -168,7 +170,7 @@ export type ToolName = keyof typeof TOOLS;
 
 export const TOOL_NAMES = Object.keys(TOOLS) as ToolName[];
 
-/** Tools whose `dir` is optional and means "no tree" when left out (logs, backup, profile_list). */
+/** Tools whose `dir` means "no tree" when left out, instead of the root. */
 export const TREE_OPTIONAL: ReadonlySet<ToolName> = new Set(['logs_server', 'logs_connections', 'logs_events', 'logs_errors']);
 
 // Our own parse is the validator: given the zod schema, the SDK would reject bad arguments in its own words,

@@ -3,7 +3,7 @@
  * client. Tools run the real CLI as a child process, as in production.
  */
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -172,10 +172,23 @@ describe('writes', () => {
 describe('boundaries', () => {
   it('refuse a dir outside the folder the server was started in', async () => {
     expect(await failure('status', { dir: '..' })).toMatchObject({ code: 'dir-outside-root' });
+    expect(await failure('tree_channels', { dir: path.dirname(root) })).toMatchObject({ code: 'dir-outside-root' });
   });
 
-  it('cap a log limit at 1000, as the CLI does', async () => {
-    expect(await failure('logs_server', { dir: 'tree', limit: 1001 })).toMatchObject({ code: 'input-invalid' });
+  it('scrub values from every profile\'s env file a second time, leaving short ones to the CLI', async () => {
+    const dotenv = path.join(root, 'other.env');
+    await writeFile(dotenv, 'OTHER_SECRET=Other-Profile-Secret-42\nREGION=prod\n');
+    const profiles = { test: { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId }, other: { host: 'example.invalid', port: 8443, user: 'u', dotenv } };
+    await writeFile(path.join(config, 'profiles.json'), JSON.stringify({ profiles }));
+    const channelFile = path.join(tree, 'channels', 'Alpha', 'channel.json');
+    const channel = JSON.parse(await readFile(channelFile, 'utf8')) as Record<string, unknown>;
+    await writeFile(channelFile, JSON.stringify({ ...channel, description: 'prod copy of Other-Profile-Secret-42' }));
+    const { channels } = await call('tree_channels', { dir: 'tree' }) as { channels: Array<{ description: string | null }> };
+    expect(channels[0]!.description).toBe('prod copy of <redacted>');
+  });
+
+  it('refuse a log limit over 1000 with the code the CLI uses, [bad-limit]', async () => {
+    expect(await failure('logs_server', { dir: 'tree', limit: 1001 })).toMatchObject({ code: 'bad-limit' });
   });
 
   it('never return a password, an env-file value or unscrubbed log text, from any tool, success or failure', async () => {
@@ -196,7 +209,11 @@ describe('boundaries', () => {
       ['backup', { profile: 'test' }], ['push', { dir: 'tree', profile: 'nope', planHash: 'b'.repeat(64) }],
     ];
     for (const [name, args] of calls) {
-      const text = textOf(await client.callTool({ name, arguments: args }) as CallToolResult);
+      const result = await client.callTool({ name, arguments: args }) as CallToolResult;
+      const text = textOf(result);
+      // The fake server has no connection log or message search, and its event log answers 500 quoting both secrets.
+      const shouldFail = args['profile'] === 'nope' || ['logs_connections', 'logs_events', 'logs_errors'].includes(name);
+      expect(Boolean(result.isError), `${name}: ${text}`).toBe(shouldFail);
       expect(text, name).not.toContain(PASSWORD);
       expect(text, name).not.toContain(SECRET);
     }

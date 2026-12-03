@@ -18,10 +18,19 @@ export interface CliRun {
 /** Pushes take seconds to a minute; a call this long has hung on a server that stopped answering. */
 const TIMEOUT_MS = 10 * 60_000;
 
-/** Fields passed through unscrubbed: a short secret can turn up inside a hash or an id by chance. */
-const KEEP = new Set(['planHash', 'serverId']);
+/**
+ * Top-level fields the CLI builds itself and has already redacted, passed
+ * through whole: the agent reads them back (a hash, a backup path, an undo
+ * command), and a value that happens to contain a secret would break them.
+ */
+const KEEP = new Set(['planHash', 'serverId', 'target', 'connection', 'root', 'backup', 'file', 'undo', 'baselineFiles']);
 
-export function runCli(cli: CliCommand, args: string[], opts: { cwd: string; signal?: AbortSignal }): Promise<CliRun> {
+/**
+ * `stoppable: false` for writes: the CLI has no handler for being killed, so
+ * stopping a push part-way skips resuming the channels it paused and returns no
+ * backup or undo command.
+ */
+export function runCli(cli: CliCommand, args: string[], opts: { cwd: string; signal?: AbortSignal; stoppable: boolean }): Promise<CliRun> {
   const env = { ...process.env };
   // It adds Mirth's response bodies to errors, and those can echo credentials.
   delete env['CHANNELVAULT_DEBUG'];
@@ -33,8 +42,9 @@ export function runCli(cli: CliCommand, args: string[], opts: { cwd: string; sig
     child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
     child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
     const kill = () => child.kill();
-    const timer = setTimeout(kill, TIMEOUT_MS);
-    opts.signal?.addEventListener('abort', kill, { once: true });
+    const timer = opts.stoppable ? setTimeout(kill, TIMEOUT_MS) : undefined;
+    if (opts.stoppable && opts.signal?.aborted) kill();
+    else if (opts.stoppable) opts.signal?.addEventListener('abort', kill, { once: true });
     child.on('error', reject);
     child.on('close', (status) => {
       clearTimeout(timer);

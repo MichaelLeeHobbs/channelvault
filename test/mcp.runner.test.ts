@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ToolError } from '../src/mcp/result.js';
-import { interpret } from '../src/mcp/runner.js';
+import { interpret, runCli, type CliCommand } from '../src/mcp/runner.js';
 
 const secrets = new Set(['s3cret']);
 const hash = 'ab'.repeat(32);
@@ -15,6 +15,20 @@ function thrown(fn: () => unknown): ToolError {
   }
   throw new Error('expected a ToolError');
 }
+
+describe('runCli', () => {
+  const sleeper: CliCommand = { execPath: process.execPath, prefix: ['-e', 'setTimeout(() => process.stdout.write("done"), 500)'] };
+
+  it('stops a read when the client cancels it', async () => {
+    const run = await runCli(sleeper, [], { cwd: process.cwd(), signal: AbortSignal.abort(), stoppable: true });
+    expect(run.stdout).toBe('');
+  });
+
+  it('lets a write finish when the client cancels it, since a push stopped part-way leaves channels paused', async () => {
+    const run = await runCli(sleeper, [], { cwd: process.cwd(), signal: AbortSignal.timeout(50), stoppable: false });
+    expect(run).toMatchObject({ status: 0, stdout: 'done' });
+  });
+});
 
 describe('interpret', () => {
   it('returns the JSON document scrubbed, with no exitCode when the CLI succeeded', () => {
@@ -31,6 +45,11 @@ describe('interpret', () => {
     const result = interpret({ status: 0, stdout: JSON.stringify({ planHash: hash, serverId: 'xab', other: 'ab' }), stderr: '' }, shortSecret);
     expect(result).toMatchObject({ planHash: hash, serverId: 'xab' });
     expect((result as { other: string }).other).not.toContain('ab');
+  });
+
+  it('keeps the paths and undo commands it reads back whole, but scrubs a nested field the server named the same way', () => {
+    const doc = { backup: { file: '/b/s3cret-1.xml', undo: 'channelvault restore /b/s3cret-1.xml' }, events: [{ serverId: 's3cret' }] };
+    expect(interpret({ status: 0, stdout: JSON.stringify(doc), stderr: '' }, secrets)).toEqual({ ...doc, events: [{ serverId: '<redacted>' }] });
   });
 
   it('wraps a JSON array or scalar under result', () => {

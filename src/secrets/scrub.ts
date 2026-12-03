@@ -18,16 +18,17 @@ export function scrub(text: string, secrets: Iterable<string>): string {
 
 /**
  * `scrub` over every string value in a parsed JSON document; keys are left
- * alone, so the shape survives. `keep` names fields passed through whole: a
- * short secret can occur inside a hash or id by chance, and scrubbing one would
- * break what reads it back.
+ * alone, so the shape survives. `keep` names top-level fields passed through
+ * whole: a short secret can occur inside a hash, id or path by chance, and
+ * scrubbing one would break what reads it back. Only the top level, so a nested
+ * field the server named the same way is still scrubbed.
  */
 export function scrubDeep<T>(value: T, secrets: ReadonlySet<string>, keep: ReadonlySet<string> = new Set()): T {
   if (secrets.size === 0) return value;
   if (typeof value === 'string') return scrub(value, secrets) as T;
-  if (Array.isArray(value)) return value.map((v: unknown) => scrubDeep(v, secrets, keep)) as T;
+  if (Array.isArray(value)) return value.map((v: unknown) => scrubDeep(v, secrets)) as T;
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, keep.has(k) ? v : scrubDeep(v, secrets, keep)])) as T;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, keep.has(k) ? v : scrubDeep(v, secrets)])) as T;
   }
   return value;
 }

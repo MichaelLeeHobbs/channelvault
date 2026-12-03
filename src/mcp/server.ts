@@ -28,13 +28,21 @@ export interface McpOptions {
 }
 
 /**
+ * Shorter values are left to the CLI's own pass, which redacts the active
+ * connection's password at any length: this pass covers every profile at once,
+ * and a short value from some other profile's env file ("prod", "admin") would
+ * corrupt ordinary words, ids and paths in every result.
+ */
+const SECOND_PASS_MIN = 6;
+
+/**
  * Every value a tool's result could echo: saved profile passwords, MIRTH_PASS,
  * and the values in the tree's env file and every profile's. The CLI scrubs
  * its own output; this is the second pass, over what reaches the model.
  */
 async function knownSecrets(root: string | undefined): Promise<Set<string>> {
   const secrets = new Set<string>();
-  const add = (values: Iterable<string>) => { for (const v of values) secrets.add(v); };
+  const add = (values: Iterable<string>) => { for (const v of values) if (v.length >= SECOND_PASS_MIN) secrets.add(v); };
   const credentials = await readCredentials().catch(() => ({} as Record<string, string>));
   const profiles = await loadProfiles().catch(() => ({}));
   for (const password of [...Object.values(credentials), process.env['MIRTH_PASS']]) add(serverTextSecrets(password, {}));
@@ -66,7 +74,7 @@ async function call(name: ToolName, def: ToolDef, raw: unknown, options: McpOpti
   const secrets = await knownSecrets(dir);
   try {
     if (def.args === null) return scrubDeep(name === 'tree_channels' ? await treeChannels(dir!) : await treeLibraries(dir!), secrets);
-    return interpret(await runCli(options.cli, def.args(input, dir), { cwd: options.root, signal }), secrets);
+    return interpret(await runCli(options.cli, def.args(input, dir), { cwd: options.root, signal, stoppable: def.policy === 'read' }), secrets);
   } catch (error) {
     throw scrubError(error, secrets);
   }
