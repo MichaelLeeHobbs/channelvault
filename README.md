@@ -80,6 +80,7 @@ channelvault restore [file]                 # backup -> live server (default: ne
 channelvault channel pause|resume|stop|start <dir> <channel...>   # runtime state (see Channel runtime state)
 channelvault logs server|connections|events|errors [dir]        # read logs and channel errors (see Logs)
 channelvault profile list|add|set|set-password|remove|check|repin   # saved connections (see Connection profiles)
+channelvault init-vscode <dir>              # VS Code tasks for pull, diff, status, push, backup (see VS Code tasks)
 ```
 
 `channelvault <command> --help` lists the flags, then examples, the exit codes where they mean more than success or failure, and a link to the README section for that command. The server connection comes from a saved profile (`--profile`, `MIRTH_PROFILE`, or the profile matching the tree), or from the login flags and `MIRTH_HOST`, `MIRTH_PORT`, `MIRTH_USER`, `MIRTH_PASS`; see [Connection profiles](#connection-profiles). Errors start with a reason code in brackets, such as `error: [profile-not-typed] …`, for scripts and agents to route on.
@@ -245,6 +246,25 @@ channelvault logs events --profile prod --outcome FAILURE --since 1d
   - `errors`: `{ kind: "errors", target, serverId, connection, since, checked, neverDeployed, channels: [{ id, name, errored, messages: [{ messageId, receivedDate, connectors: [{ metaDataId, name, status, processing, postProcessor, response }] }] }] }`. Only channels with errors are listed; `checked` is how many were counted and `neverDeployed` names those with no message store.
 
 **Redaction, and its limits.** Every printed string, in text and JSON, has the connection password removed whatever its length, and the values in the env file (`--dotenv`, else the tree's or the profile's; values under three characters and `true`/`false` excepted), and with a tree also its placeholder values from the environment. Credentials in recognisable formats (URL credentials, private keys, tokens, `Authorization` headers, JSON or XML password fields) are redacted too, as are credential-named fields (`smtpPassword=…`) and every configuration-map value in the `Type[name=value, …]` text Mirth's audit events print (its settings and configuration-restore events otherwise show them in plain text). Fixed fields (levels, outcomes, statuses, dates, JSON field names) are left as they are. `--grep` runs on the redacted text. This can't catch everything: **log lines and exception text can quote PHI** (a field value in a failed parse) **or a credential in a shape no rule knows**. Review `logs` output before pasting it into a ticket, a chat or an AI tool you don't control.
+
+## VS Code tasks
+
+`init-vscode` writes `.vscode/tasks.json` so a tree can be pulled, diffed and pushed from VS Code's **Terminal > Run Task** (or **Tasks: Run Task** in the command palette), without an extension.
+
+```
+channelvault init-vscode ./mirth                      # ./mirth/.vscode; open ./mirth in VS Code
+channelvault init-vscode ./mirth --workspace .        # ./.vscode, when you open the repository holding the tree
+channelvault init-vscode ./mirth --force              # replace the tasks, e.g. after adding a profile
+```
+
+- The tasks: **pull**, **diff**, **status**, **push (plan only)**, **push**, **push and deploy** (`push --deploy-new`) and **backup**, each labelled `channelvault: …`. The tree need not exist yet: run the pull task first.
+- Every task but status asks for the profile. With saved profiles it offers them as a list, preselecting the profile whose installation the tree belongs to when exactly one does; the list is the profiles saved when you ran `init-vscode`, so rerun it with `--force` after adding one. With none saved, it asks you to type a name.
+- The two push tasks never pass `--yes`: they run in their own focused terminal and ask there before writing the server, as `push` does at any terminal. Review with **push (plan only)** or **diff** first.
+- The first line of each error and warning appears in the Problems panel, each error with its reason code; the rest of a multi-line error is in the terminal. VS Code ties every problem to a file and channelvault's messages name none, so they are listed under `error` and `warning`, with nothing to open.
+- The tasks run `channelvault` from your PATH, or `npx --no channelvault` when the nearest `package.json` at or above the workspace depends on `@ubercode/channelvault` (a dev dependency isn't on PATH in VS Code's terminal; `--no` stops npx from downloading anything). On Windows they run npm's `.cmd` shims (`channelvault.cmd`, `npx.cmd`), since PowerShell's default execution policy refuses its `.ps1` ones.
+- `init-vscode` refuses to replace an existing `tasks.json` without `--force` (`[file-exists]`), and refuses a tree outside `--workspace` (`[tree-outside-workspace]`). It also writes a `.vscode/settings.json` that hides `.secrets/` (the env file's backups) from the explorer and search, but only when there is none: an existing `settings.json` is never changed, and the entries to add are printed instead.
+- `--json` prints `{ tasksFile, settingsFile, settingsWritten, command, profiles, defaultProfile }`.
+- `tasks.json` names your profiles but holds no passwords or hosts, so it can be committed; teammates whose profiles have other names rerun `init-vscode --force`.
 
 ## Backups
 

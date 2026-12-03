@@ -180,6 +180,14 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     ],
     readme: 'commands',
   },
+  'init-vscode': {
+    examples: [
+      { run: 'channelvault init-vscode ./mirth', note: 'tasks in ./mirth/.vscode; open ./mirth in VS Code' },
+      { run: 'channelvault init-vscode ./mirth --workspace .', note: 'tasks in ./.vscode, for a repository holding the tree' },
+      { run: 'channelvault init-vscode ./mirth --force', note: 'replace the tasks, e.g. after adding a profile' },
+    ],
+    readme: 'vs-code-tasks',
+  },
   profile: {
     examples: [
       { run: 'channelvault profile add prod --host mirth-prod.internal --port 8443 --user deploy --dotenv ~/secrets/mirth-prod.env' },

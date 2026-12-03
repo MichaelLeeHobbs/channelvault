@@ -145,7 +145,7 @@ function fromFlagsAndEnv(input: SelectionInput, source: 'flags' | 'env'): Connec
   };
 }
 
-function profilesFor(profiles: Profiles, serverId: string): string[] {
+export function profilesFor(profiles: Profiles, serverId: string): string[] {
   return Object.entries(profiles).filter(([, p]) => p.serverId === serverId).map(([n]) => n);
 }
 
