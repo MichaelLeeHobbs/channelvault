@@ -18,6 +18,7 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 ### Changed
 
 - **`push --plan-only --json`: `notRedeployed` lists `{ name, reason }` objects** instead of bare names, where `reason` is `not-deployed`, `disabled` or `paused`. `redeploy` also lists the new channels `--deploy-new` would deploy.
+- **Tree markers can only name files in the tree's resource folders** (`server/`, `channels/`, `codeTemplates/`, `channelGroups/`). A `{"@file": …}` or `{"@ref": …}` naming the env file, `.secrets/` or `.git` used to be read into the configuration that `push` sends and `diff` compares. `@ref` markers that form a cycle now fail instead of recursing without end.
 - **`push --json` and `channel <action> --json` without `--plan-only`** now need `--yes` and print the write's result, instead of failing with `--json needs --plan-only`; without `--yes` they fail with `[flag-conflict]`.
 
 ## [0.3.0-rc.10] — 2026-12-01

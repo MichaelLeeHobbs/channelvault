@@ -23,7 +23,7 @@ const TIMEOUT_MS = 10 * 60_000;
  * through whole: the agent reads them back (a hash, a backup path, an undo
  * command), and a value that happens to contain a secret would break them.
  */
-const KEEP = new Set(['planHash', 'serverId', 'target', 'connection', 'root', 'backup', 'file', 'undo', 'baselineFiles']);
+const KEEP = new Set(['planHash', 'serverId', 'target', 'root', 'backup', 'file', 'undo', 'baselineFiles']);
 
 /**
  * `stoppable: false` for writes: the CLI has no handler for being killed, so
@@ -64,7 +64,8 @@ const lines = (text: string): string[] => text.split(/\r?\n/).filter((l) => l.tr
  */
 export function interpret(run: CliRun, secrets: ReadonlySet<string>): unknown {
   const clean = (text: string) => scrub(text, secrets);
-  const messages = lines(clean(run.stderr));
+  const raw = lines(run.stderr);
+  const messages = raw.map(clean);
   if (run.stdout.trim() !== '') {
     let doc: unknown;
     try {
@@ -76,13 +77,14 @@ export function interpret(run: CliRun, secrets: ReadonlySet<string>): unknown {
     const scrubbed = scrubDeep(doc, secrets, KEEP);
     return scrubbed !== null && typeof scrubbed === 'object' && !Array.isArray(scrubbed) ? { ...scrubbed, ...extra } : { result: scrubbed, ...extra };
   }
-  const at = messages.findIndex((l) => l.startsWith('error: '));
+  // Line positions and the reason code come from the raw text: a secret that happens to be a word in a code ("channel") must not break routing.
+  const at = raw.findIndex((l) => l.startsWith('error: '));
   if (at < 0) throw new ToolError('command-failed', `the CLI exited with ${run.status ?? 'a signal'} and printed no error`, { messages });
-  const hintAt = messages.findIndex((l, i) => i > at && l.startsWith('hint: '));
-  const body = messages.slice(at, hintAt < 0 ? undefined : hintAt).join('\n').slice('error: '.length);
-  const reason = /^\[([a-z0-9-]+)\] /.exec(body);
+  const hintAt = raw.findIndex((l, i) => i > at && l.startsWith('hint: '));
+  const rawBody = raw.slice(at, hintAt < 0 ? undefined : hintAt).join('\n').slice('error: '.length);
+  const reason = /^\[([a-z0-9-]+)\] /.exec(rawBody);
   const before = messages.slice(0, at);
-  throw new ToolError(reason?.[1] ?? 'command-failed', reason ? body.slice(reason[0].length) : body, {
+  throw new ToolError(reason?.[1] ?? 'command-failed', clean(reason ? rawBody.slice(reason[0].length) : rawBody), {
     ...(hintAt < 0 ? {} : { hint: messages.slice(hintAt).join('\n').slice('hint: '.length) }),
     ...(before.length ? { messages: before } : {}),
   });

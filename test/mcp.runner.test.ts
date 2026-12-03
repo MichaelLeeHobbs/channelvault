@@ -52,6 +52,20 @@ describe('interpret', () => {
     expect(interpret({ status: 0, stdout: JSON.stringify(doc), stderr: '' }, secrets)).toEqual({ ...doc, events: [{ serverId: '<redacted>' }] });
   });
 
+  it('scrubs the free-form text in connection, and attribute names the server chose', () => {
+    const doc = { connection: { problem: 'unknown field s3cret in profile' }, events: [{ attributes: { 's3cret-key': 'v' }, level: 'INFO' }] };
+    expect(interpret({ status: 0, stdout: JSON.stringify(doc), stderr: '' }, secrets)).toEqual({
+      connection: { problem: 'unknown field <redacted> in profile' },
+      events: [{ attributes: { '<redacted>-key': 'v' }, level: 'INFO' }],
+    });
+  });
+
+  it('reads the reason code before scrubbing, so a secret that is a word in a code cannot break routing', () => {
+    const error = thrown(() => interpret({ status: 1, stdout: '', stderr: 'error: [channel-unknown] no channel named channel X\n' }, new Set(['channel'])));
+    expect(error.code).toBe('channel-unknown');
+    expect(error.message).toBe('no <redacted> named <redacted> X');
+  });
+
   it('wraps a JSON array or scalar under result', () => {
     expect(interpret({ status: 0, stdout: '[1,2]', stderr: '' }, secrets)).toEqual({ result: [1, 2] });
   });

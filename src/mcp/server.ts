@@ -28,12 +28,12 @@ export interface McpOptions {
 }
 
 /**
- * Shorter values are left to the CLI's own pass, which redacts the active
- * connection's password at any length: this pass covers every profile at once,
- * and a short value from some other profile's env file ("prod", "admin") would
- * corrupt ordinary words, ids and paths in every result.
+ * Env-file values shorter than this are left to the CLI's own pass: this pass
+ * covers every profile at once, and a short value from some other profile's env
+ * file ("prod", "east") would corrupt ordinary words and ids in every result.
+ * Passwords have no floor, since the tree tools have no CLI pass.
  */
-const SECOND_PASS_MIN = 6;
+const ENV_VALUE_MIN = 6;
 
 /**
  * Every value a tool's result could echo: saved profile passwords, MIRTH_PASS,
@@ -42,12 +42,15 @@ const SECOND_PASS_MIN = 6;
  */
 async function knownSecrets(root: string | undefined): Promise<Set<string>> {
   const secrets = new Set<string>();
-  const add = (values: Iterable<string>) => { for (const v of values) if (v.length >= SECOND_PASS_MIN) secrets.add(v); };
   const credentials = await readCredentials().catch(() => ({} as Record<string, string>));
   const profiles = await loadProfiles().catch(() => ({}));
-  for (const password of [...Object.values(credentials), process.env['MIRTH_PASS']]) add(serverTextSecrets(password, {}));
+  for (const password of [...Object.values(credentials), process.env['MIRTH_PASS']]) {
+    for (const v of serverTextSecrets(password, {})) secrets.add(v);
+  }
   const envFiles = [...(root ? [path.join(root, '.env')] : []), ...Object.values(profiles).flatMap((p) => (p.dotenv ? [p.dotenv] : []))];
-  for (const file of envFiles) add(serverTextSecrets(undefined, await readEnvFile(file).catch(() => ({}))));
+  for (const file of envFiles) {
+    for (const v of serverTextSecrets(undefined, await readEnvFile(file).catch(() => ({})))) if (v.length >= ENV_VALUE_MIN) secrets.add(v);
+  }
   return secrets;
 }
 
@@ -73,7 +76,7 @@ async function call(name: ToolName, def: ToolDef, raw: unknown, options: McpOpti
   const dir = await resolveDir(options.root, input.dir, TREE_OPTIONAL.has(name) || !('dir' in (def.input as z.ZodObject).shape));
   const secrets = await knownSecrets(dir);
   try {
-    if (def.args === null) return scrubDeep(name === 'tree_channels' ? await treeChannels(dir!) : await treeLibraries(dir!), secrets);
+    if (def.args === null) return scrubDeep(name === 'tree_channels' ? await treeChannels(dir!, signal) : await treeLibraries(dir!, signal), secrets);
     return interpret(await runCli(options.cli, def.args(input, dir), { cwd: options.root, signal, stoppable: def.policy === 'read' }), secrets);
   } catch (error) {
     throw scrubError(error, secrets);

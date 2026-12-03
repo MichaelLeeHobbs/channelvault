@@ -3,7 +3,7 @@
  * client. Tools run the real CLI as a child process, as in production.
  */
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -185,6 +185,32 @@ describe('boundaries', () => {
     await writeFile(channelFile, JSON.stringify({ ...channel, description: 'prod copy of Other-Profile-Secret-42' }));
     const { channels } = await call('tree_channels', { dir: 'tree' }) as { channels: Array<{ description: string | null }> };
     expect(channels[0]!.description).toBe('prod copy of <redacted>');
+  });
+
+  it('scrub a short MIRTH_PASS from the tree tools, which have no CLI pass', async () => {
+    const channelFile = path.join(tree, 'channels', 'Alpha', 'channel.json');
+    const channel = JSON.parse(await readFile(channelFile, 'utf8')) as Record<string, unknown>;
+    await writeFile(channelFile, JSON.stringify({ ...channel, description: 'uses pw123' }));
+    const saved = process.env['MIRTH_PASS'];
+    process.env['MIRTH_PASS'] = 'pw123';
+    try {
+      const { channels } = await call('tree_channels', { dir: 'tree' }) as { channels: Array<{ description: string | null }> };
+      expect(channels[0]!.description).toBe('uses <redacted>');
+    } finally {
+      if (saved === undefined) delete process.env['MIRTH_PASS'];
+      else process.env['MIRTH_PASS'] = saved;
+    }
+  });
+
+  it('refuse a tree whose metadata points a marker at the env file backups, instead of returning them', async () => {
+    const channelFile = path.join(tree, 'channels', 'Alpha', 'channel.json');
+    const channel = JSON.parse(await readFile(channelFile, 'utf8')) as Record<string, unknown>;
+    await mkdir(path.join(tree, '.secrets'), { recursive: true });
+    await writeFile(path.join(tree, '.secrets', '.env-20260101T000000Z'), 'OLD_ONLY=Retired-Value-0042\n');
+    await writeFile(channelFile, JSON.stringify({ ...channel, description: { '@file': '../../.secrets/.env-20260101T000000Z' } }));
+    const result = await client.callTool({ name: 'tree_channels', arguments: { dir: 'tree' } }) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toContain('Retired-Value-0042');
   });
 
   it('refuse a log limit over 1000 with the code the CLI uses, [bad-limit]', async () => {

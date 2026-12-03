@@ -361,6 +361,24 @@ describe('implode marker containment (path traversal)', () => {
     await expect(engine.implode({ root })).rejects.toThrow(/escapes the working tree/);
   });
 
+  it('rejects a marker naming the env file or its backups in .secrets/, which hold values no scrub knows', async () => {
+    await mkdir(path.join(root, '.secrets'), { recursive: true });
+    await writeFile(path.join(root, '.secrets', '.env-20260101T000000Z'), 'OLD=retired-secret', 'utf8');
+    await writeFile(path.join(root, '.env'), 'NOW=current-secret', 'utf8');
+    await writeTreeWithMarker({ '@file': '../.secrets/.env-20260101T000000Z' });
+    await expect(engine.implode({ root })).rejects.toThrow(/outside the tree's resource folders/);
+    await writeTreeWithMarker({ '@file': '../.env' });
+    await expect(engine.implode({ root })).rejects.toThrow(/outside the tree's resource folders/);
+  });
+
+  it('rejects @ref markers that form a cycle instead of recursing forever', async () => {
+    await mkdir(path.join(root, 'server'), { recursive: true });
+    await writeFile(path.join(root, 'server', 'a.json'), JSON.stringify({ next: { '@ref': 'b.json' } }), 'utf8');
+    await writeFile(path.join(root, 'server', 'b.json'), JSON.stringify({ next: { '@ref': 'a.json' } }), 'utf8');
+    await writeTreeWithMarker({ '@ref': 'a.json' });
+    await expect(engine.implode({ root })).rejects.toThrow(/form a cycle/);
+  });
+
   it('still resolves a legitimate in-tree @file marker', async () => {
     await mkdir(path.join(root, 'server'), { recursive: true });
     await writeFile(path.join(root, 'server', 'note.js'), 'return 1;', 'utf8');

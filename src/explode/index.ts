@@ -888,6 +888,14 @@ function resolveWithinRoot(root: string, jsonDir: string, rel: string): string {
 }
 
 /**
+ * The only folders explode writes marker targets into. The tree root also holds
+ * the env file, `.secrets/` (its old versions) and `.git`: a marker naming
+ * one would put secret values in the imploded config, past every scrub, which
+ * knows only the current values.
+ */
+const RESOURCE_FOLDERS = new Set(['server', 'channels', 'codeTemplates', 'channelGroups']);
+
+/**
  * Read a marker target, re-checking containment on the real path: the text
  * check above can't see a symlink or junction inside the tree that points
  * outside it.
@@ -896,6 +904,9 @@ async function readWithinRoot(root: string, target: string, rel: string): Promis
   const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(target)]);
   if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
     throw new Error(`marker path escapes the working tree through a link: ${rel}`);
+  }
+  if (!RESOURCE_FOLDERS.has(path.relative(realRoot, realTarget).split(path.sep)[0]!)) {
+    throw new Error(`marker path is outside the tree's resource folders (${[...RESOURCE_FOLDERS].join(', ')}): ${rel}`);
   }
   return readFile(realTarget, 'utf8');
 }
@@ -907,14 +918,15 @@ async function readWithinRoot(root: string, target: string, rel: string): Promis
  */
 const pathKey = (file: string): string => process.platform === 'win32' ? file.toLowerCase() : file;
 
-async function resolveMarkers(value: Json, jsonDir: string, root: string, referenced: Set<string>): Promise<Json> {
+/** `chain`: the `@ref` files being resolved above this value, so a cycle fails instead of recursing forever. */
+async function resolveMarkers(value: Json, jsonDir: string, root: string, referenced: Set<string>, chain: ReadonlySet<string> = new Set()): Promise<Json> {
   if (Array.isArray(value)) {
     const out: Json[] = [];
     for (const item of value) {
       // A collection member whose file is gone was deleted from the tree
       // (e.g. `rm -r channels/<name>`), so it is dropped, not an error.
       if (isRefMarker(item) && !existsSync(resolveWithinRoot(root, jsonDir, item['@ref']))) continue;
-      out.push(await resolveMarkers(item, jsonDir, root, referenced));
+      out.push(await resolveMarkers(item, jsonDir, root, referenced, chain));
     }
     return out;
   }
@@ -928,9 +940,11 @@ async function resolveMarkers(value: Json, jsonDir: string, root: string, refere
   if (isRefMarker(value)) {
     const target = resolveWithinRoot(root, jsonDir, value['@ref']);
     const text = await readWithinRoot(root, target, value['@ref']);
-    referenced.add(pathKey(await realpath(target)));
+    const key = pathKey(await realpath(target));
+    if (chain.has(key)) throw new Error(`@ref markers form a cycle at ${value['@ref']}`);
+    referenced.add(key);
     const parsed = parseJson<Json>(text, target);
-    return resolveMarkers(parsed, path.dirname(target), root, referenced);
+    return resolveMarkers(parsed, path.dirname(target), root, referenced, new Set([...chain, key]));
   }
 
   if (isPlainObject(value)) {
@@ -938,7 +952,7 @@ async function resolveMarkers(value: Json, jsonDir: string, root: string, refere
     for (const [k, v] of Object.entries(value)) {
       // Same for a one-member collection, which explode stores as a bare marker.
       if (isRefMarker(v) && !existsSync(resolveWithinRoot(root, jsonDir, v['@ref']))) continue;
-      out[k] = await resolveMarkers(v, jsonDir, root, referenced);
+      out[k] = await resolveMarkers(v, jsonDir, root, referenced, chain);
     }
     return out;
   }
