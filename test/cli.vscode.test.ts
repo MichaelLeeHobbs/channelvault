@@ -50,11 +50,15 @@ describe('init-vscode', () => {
   it('every task\'s command runs (--help)', async () => {
     expect((await run(['init-vscode', tree])).status).toBe(0);
     const tasks = await readTasks();
-    for (const task of tasks.tasks) {
+    // Spawned in parallel: N sequential Node start-ups outlast the test timeout on a loaded Windows machine (#55).
+    // Commander answers --help before the preAction hook, so no spawn takes the tree lock.
+    const results = await Promise.all(tasks.tasks.map(async task => {
       const resolved = task.args.map(a => a.replace('${workspaceFolder}', tree).replace('${input:profile}', 'dev'));
-      const r = await run([...resolved, '--help']);
+      return { task, r: await run([...resolved, '--help']) };
+    }));
+    for (const { task, r } of results) {
       expect(r.status, `${task.label}: ${r.stderr}`).toBe(0);
-      expect(r.stdout).toContain(`Usage: channelvault ${task.args[0]}`);
+      expect(r.stdout, `${task.label}: ${r.stdout}`).toContain(`Usage: channelvault ${task.args[0]}`);
     }
   });
 
