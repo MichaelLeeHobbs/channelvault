@@ -2,6 +2,12 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A Mirth restart no longer reads as every channel losing its tags.** Mirth's configuration export includes a channel's own copy of its tags (`exportData.channelTags` in `channel.json`) only for channels it has read one at a time since it started (seen on 4.5.2). After a restart, every tagged channel exports as untagged until the Administrator or a push reads it again. So `diff` reported every tagged channel as changed, and successive pulls removed and restored the tag blocks in every `channel.json`, while the tags themselves, in the server-level list in `server/configuration.json`, never changed. channelvault now rebuilds each channel's copy from the server-level list whenever it reads the server's configuration, in the shape and order a full export has. When the server holds no channel dependencies, it also writes each channel's `dependentIds` and `dependencyIds` as `null`, as a full export does; real dependency links are left as exported. A change to the tags themselves (a tag added, removed, renamed or recolored, or a channel added to or taken out of one) still shows in `server/configuration.json` and in the channels it touches. The first pull after upgrading adds the tag blocks, and the `null` links, to any `channel.json` that was pulled while they were missing.
+
 ## [0.3.0-rc.11] — 2026-12-02
 
 Release candidate, published under the npm `next` tag.
