@@ -132,9 +132,10 @@ async function checkTemplate(client: MirthClientExt, change: Change, remote: Can
 }
 
 /**
- * The server configuration we pulled omits a channel's tag and dependency
- * links, so a plain PUT would silently untag the channel (seen on 4.5.2).
- * Carry the server's current links over; push only syncs the channel itself.
+ * Saving a channel replaces its tags with the payload's (Mirth ignores the
+ * payload's dependency links), and the tree's copy may be older than the
+ * server's tags. Carry the server's current links over; push only syncs the
+ * channel itself.
  */
 async function withServerAssociations(
   client: MirthClientExt,

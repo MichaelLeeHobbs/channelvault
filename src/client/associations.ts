@@ -30,7 +30,9 @@ const javaStringHash = (s: string): number => {
 /**
  * `values` in the order a java.util.HashSet filled from them iterates (Java 8
  * and later): by bucket, then by insertion within a bucket. Mirth collects a
- * channel's dependency ids into one, and writes them in that order.
+ * channel's dependency ids into one, and writes them in that order. Java
+ * widens the table or builds a tree bin once 8 ids share a bucket, which this
+ * does not follow; with UUID ids that does not happen in practice.
  */
 export function javaHashSetOrder(values: readonly string[]): string[] {
   const unique = [...new Set(values)];

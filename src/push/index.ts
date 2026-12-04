@@ -69,8 +69,8 @@ function same(a: Json | undefined, b: Json | undefined): boolean {
 }
 
 /**
- * A channel's tag and dependency links. Saving a channel replaces them with
- * whatever the payload carries, so push carries the server's over.
+ * A channel's tag and dependency links. Saving a channel replaces its tags
+ * with whatever the payload carries, so push carries the server's over.
  */
 export const ASSOCIATIONS = ['channelTags', 'dependentIds', 'dependencyIds'];
 
