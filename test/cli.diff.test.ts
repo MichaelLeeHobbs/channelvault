@@ -107,6 +107,23 @@ describe('diff and push across representations', () => {
     expect(await readFile(channelFile, 'utf8')).toBe(pulled);
   });
 
+  it('takes channel dependency links from the server-level list, so a Mirth restart is no difference', async () => {
+    (mirth.config['channels'] as { channel: Obj[] }).channel.push({ id: 'c2', name: 'Beta', revision: 1, exportData: { metadata: { enabled: true } } });
+    mirth.config['channelDependencies'] = { channelDependency: { dependentId: 'c2', dependencyId: 'c1' } };
+    Object.assign(serverExportData(), { dependentIds: { string: 'c2' }, dependencyIds: null });
+    expect((await run('pull', tree)).status).toBe(0);
+    const channelFile = path.join(tree, 'channels', 'Alpha', 'channel.json');
+    const pulled = await readFile(channelFile, 'utf8');
+    expect(JSON.parse(pulled).exportData.dependentIds).toEqual({ string: 'c2' });
+
+    delete serverExportData()['dependentIds'];
+    delete serverExportData()['dependencyIds'];
+    const diff = await run('diff', tree, '--json');
+    expect(diff.status, diff.stdout).toBe(0);
+    expect((await run('pull', tree)).status).toBe(0);
+    expect(await readFile(channelFile, 'utf8')).toBe(pulled);
+  });
+
   it('still reports a channel removed from a tag in the server-level list', async () => {
     const lab = { id: 'g1', name: 'lab', channelIds: { string: 'c1' } };
     mirth.config['channelTags'] = { channelTag: lab };

@@ -29,7 +29,7 @@ import { isSecretKey } from '../secrets/index.js';
 import type { StateAction } from '../channelState.js';
 import type { ApiError, CanonicalConfig, ClientConfig, MirthClient } from '../types.js';
 import { liveConfiguration } from './validate.js';
-import { withDerivedChannelTags } from './associations.js';
+import { withDerivedChannelLinks } from './associations.js';
 import { elementsOf, wrapped } from './shape.js';
 import {
   connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf,
@@ -356,7 +356,7 @@ class MirthClientImpl implements MirthClientExt {
     let json: unknown;
     try { json = await response.json(); }
     catch { throw new Error('invalid server configuration response: expected JSON'); }
-    return withDerivedChannelTags(liveConfiguration(json));
+    return withDerivedChannelLinks(liveConfiguration(json));
   }
 
   /**
