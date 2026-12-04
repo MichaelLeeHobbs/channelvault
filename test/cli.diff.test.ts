@@ -89,6 +89,34 @@ describe('diff and push across representations', () => {
     const diff = await run('diff', tree, '--json');
     expect(diff.status).toBe(1);
   });
+
+  // After a restart Mirth exports no channel's own tag copy until it reads the channel singly (seen on 4.5.2).
+  it('takes channel tag copies from the server-level list, so a Mirth restart is no difference', async () => {
+    const lab = { id: 'g1', name: 'lab', channelIds: { string: 'c1' } };
+    mirth.config['channelTags'] = { channelTag: lab };
+    Object.assign(serverExportData(), { channelTags: { channelTag: lab } });
+    expect((await run('pull', tree)).status).toBe(0);
+    const channelFile = path.join(tree, 'channels', 'Alpha', 'channel.json');
+    const pulled = await readFile(channelFile, 'utf8');
+    expect(JSON.parse(pulled).exportData.channelTags).toEqual({ channelTag: lab });
+
+    delete serverExportData()['channelTags'];
+    const diff = await run('diff', tree, '--json');
+    expect(diff.status, diff.stdout).toBe(0);
+    expect((await run('pull', tree)).status).toBe(0);
+    expect(await readFile(channelFile, 'utf8')).toBe(pulled);
+  });
+
+  it('still reports a channel removed from a tag in the server-level list', async () => {
+    const lab = { id: 'g1', name: 'lab', channelIds: { string: 'c1' } };
+    mirth.config['channelTags'] = { channelTag: lab };
+    expect((await run('pull', tree)).status).toBe(0);
+    mirth.config['channelTags'] = { channelTag: { ...lab, channelIds: null } };
+    const diff = await run('diff', tree, '--json');
+    expect(diff.status).toBe(1);
+    const files = (JSON.parse(diff.stdout) as { files: Array<{ path: string }> }).files.map((f) => f.path.replace(/\\/g, '/'));
+    expect(files).toEqual(['channels/Alpha/channel.json', 'server/configuration.json']);
+  });
 });
 
 describe('a code template holding a character XML 1.0 forbids', () => {
