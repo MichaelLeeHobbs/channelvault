@@ -4,6 +4,10 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ## [Unreleased]
 
+## [0.3.0-rc.13] — 2026-12-04
+
+Release candidate, published under the npm `next` tag.
+
 ### Fixed
 
 - **A Mirth restart no longer reorders code templates' contexts and the data pruner's settings** ([#62](https://github.com/MichaelLeeHobbs/channelvault/issues/62)). Mirth holds a code template's context types (`contextSet.delegate.contextType`) in a set and each plugin's properties in a `java.util.Properties`, so after a restart it can list them in another order with nothing changed (seen on 4.5.2). `pull` rewrote every affected `library.json` and `server/configuration.json`, and the files churned from one restart to the next. channelvault now sorts these by name wherever it reads them: the server configuration, the single code template read that push's "changed on the server during the push" check makes, and an XML backup that `explode` reads. Only these fields are sorted, the context types and the Data Pruner's properties (by `@name`); ordered lists such as destinations, steps and a library's templates keep their order. Mirth accepts the sorted lists on push, and `implode` of an exploded backup writes them in name order. A context or property added or removed still shows. A `{{env:…}}` placeholder inside a plugin property is now addressed by the property's name rather than its position, so it stays on its property when the list is reordered; an entry for such a property in `channelvault.allow.json` needs its location updated to the one the next pull prints. The first pull after upgrading reorders these lists once; after that a restart changes no file.
@@ -234,6 +238,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[0.3.0-rc.13]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.13
 [0.3.0-rc.12]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.12
 [0.3.0-rc.11]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.11
 [0.3.0-rc.10]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.10
