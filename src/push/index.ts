@@ -369,7 +369,7 @@ function assertNoMovesAcrossScope(ll: Obj[], rl: Obj[], inScope: (o: Obj) => boo
     const l = localOwner.get(id);
     if (l && idOf(l) !== idOf(r) && inScope(l) !== inScope(r)) {
       throw new Error(
-        `code template "${nameOf(templatesOf(l).find((t) => idOf(t) === id)!)}" moved from "${nameOf(r)}" to "${nameOf(l)}"; include both with --library`,
+        `code template "${nameOf(templatesOf(l).find((t) => idOf(t) === id)!)}" moved from "${nameOf(r)}" to "${nameOf(l)}"; include both libraries`,
       );
     }
   }

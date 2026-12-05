@@ -15,9 +15,14 @@ import { resolvedPathSync, samePath } from './paths.js';
 import type { ReasonCode } from './reasons.js';
 import { readEnvFile, updateEnvFile } from './secrets/envfile.js';
 
-/** An error with a stable reason code, printed as `error: [reason] message`. */
+/**
+ * An error with a stable reason code, printed as `error: [reason] message`.
+ * The message must read for CLI and MCP callers alike, so it names no flag;
+ * what to type at the CLI goes in `hint`, printed as `hint: …`, which the MCP
+ * server replaces with the reason's MCP fix.
+ */
 export class ReasonError extends Error {
-  constructor(message: string, readonly reason?: ReasonCode) {
+  constructor(message: string, readonly reason?: ReasonCode, readonly hint?: string) {
     super(message);
   }
 }

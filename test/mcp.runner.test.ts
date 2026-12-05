@@ -70,7 +70,7 @@ describe('interpret', () => {
     expect(interpret({ status: 0, stdout: '[1,2]', stderr: '' }, secrets)).toEqual({ result: [1, 2] });
   });
 
-  it('turns the error line into a ToolError with its reason code, hint and earlier lines', () => {
+  it('turns the error line into a ToolError with its reason code and earlier lines, dropping the CLI hint', () => {
     const error = thrown(() => interpret({
       status: 1,
       stdout: '',
@@ -78,7 +78,7 @@ describe('interpret', () => {
     }, secrets));
     expect(error.code).toBe('plan-stale');
     expect(error.message).toBe('the plan changed for <redacted>');
-    expect(error.detail).toEqual({ hint: 'plan again', messages: ['checking server'] });
+    expect(error.detail).toEqual({ messages: ['checking server'] });
   });
 
   it('uses command-failed for an error line without a reason, and when nothing was printed', () => {

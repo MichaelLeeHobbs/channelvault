@@ -452,7 +452,8 @@ describe('deploy flags', () => {
   it.each([['--deploy-new'], ['--deploy-all']])('refuses %s with --whole-server, which redeploys everything itself', async flag => {
     const result = await runCli(pushArgs('--yes', '--whole-server', flag), env);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`error: [flag-conflict] ${flag} cannot be combined with --whole-server`);
+    expect(result.stderr).toContain('error: [flag-conflict] a whole-server push cannot also deploy');
+    expect(result.stderr).toContain(`hint: drop ${flag} (--deploy is enough)`);
     expect(mirth.writes).toEqual([]);
   });
 });

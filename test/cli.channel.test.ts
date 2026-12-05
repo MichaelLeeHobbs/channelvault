@@ -212,10 +212,10 @@ describe('push --pause', () => {
     await writeFile(path.join(tree, 'channels', 'Router', 'scripts', 'deploy.js'), '// edited\nreturn;');
     const r = await run('push', tree, '--backup-dir', path.join(dir, 'backups'), '--pause', 'Router', '--deploy', '--yes');
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('--pause names channels this push redeploys, which restarts them mid-push: Router');
+    expect(r.stderr).toContain('the channels to pause include ones this push redeploys, which restarts them mid-push: Router');
     expect(mirth.writes).toEqual([]);
     const whole = await run('push', tree, '--whole-server', '--deploy', '--pause', 'Lab Feed', '--yes');
-    expect(whole.stderr).toContain('error: [flag-conflict] --pause cannot be combined with --whole-server --deploy');
+    expect(whole.stderr).toContain('error: [flag-conflict] pausing channels cannot be combined with a whole-server push that deploys');
     expect(mirth.writes).toEqual([]);
   });
 

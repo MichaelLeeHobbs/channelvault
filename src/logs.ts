@@ -23,7 +23,7 @@ export const OUTCOMES = ['SUCCESS', 'FAILURE'] as const;
 export function parseLimit(text: string | undefined): number {
   if (text === undefined) return DEFAULT_LIMIT;
   const n = Number(text);
-  if (!/^\d+$/.test(text) || n < 1 || n > MAX_LIMIT) throw new ReasonError(`--limit must be a whole number from 1 to ${MAX_LIMIT}, not ${text}`, 'bad-limit');
+  if (!/^\d+$/.test(text) || n < 1 || n > MAX_LIMIT) throw new ReasonError(`the limit must be a whole number from 1 to ${MAX_LIMIT}, not ${text}`, 'bad-limit');
   return n;
 }
 
@@ -46,8 +46,8 @@ export function parseSince(text: string, now: Date = new Date()): Date {
   const date = relative
     ? new Date(now.getTime() - Number(relative[1]) * UNIT_MS[relative[2]!]!)
     : /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(iso) ? new Date(iso) : new Date(NaN);
-  if (Number.isNaN(date.getTime())) throw new ReasonError(`--since must be a duration such as 30m, 1h or 2d, or an ISO 8601 date-time, not ${text}`, 'bad-since');
-  if (date.getTime() > now.getTime()) throw new ReasonError(`--since ${text} is in the future`, 'bad-since');
+  if (Number.isNaN(date.getTime())) throw new ReasonError(`since must be a duration such as 30m, 1h or 2d, or an ISO 8601 date-time, not ${text}`, 'bad-since');
+  if (date.getTime() > now.getTime()) throw new ReasonError(`since ${text} is in the future`, 'bad-since');
   return date;
 }
 

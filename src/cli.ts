@@ -114,8 +114,8 @@ class CliError extends ReasonError {}
  * connections close first; exiting while undici sockets are closing crashes
  * Node on Windows with a libuv assertion.
  */
-function fail(message: string, reason?: ReasonCode): never {
-  throw new CliError(message, reason);
+function fail(message: string, reason?: ReasonCode, hint?: string): never {
+  throw new CliError(message, reason, hint);
 }
 
 /** Exit status for an error. `diff` uses 2, because its 1 means "differences found". */
@@ -204,7 +204,7 @@ async function withClient<T>(
         'If the server was reinstalled, check it with the administrator and update the profile', 'server-mismatch');
     }
     const owner = conn.source === 'env' ? profileOwning(loadedProfiles, serverId) : undefined;
-    if (owner) fail(`MIRTH_HOST reaches installation ${serverId}, which is profile ${owner}; use --profile ${owner}, or unset MIRTH_HOST`, 'env-shadowed');
+    if (owner) fail(`MIRTH_HOST reaches installation ${serverId}, which is profile ${owner}; nothing was done`, 'env-shadowed', `use --profile ${owner}, or unset MIRTH_HOST`);
     if (!opts.quiet) process.stderr.write(`${describeConnection(conn, serverId, opts.envFile)}\n`);
     return await fn(client, serverId);
   } finally {
@@ -243,7 +243,7 @@ function writeJsonFlags(flags: JsonFlags & { planOnly?: boolean; yes?: boolean; 
   if (flags.json && !flags.planOnly && !flags.yes) fail(`--json needs --plan-only, or --yes for the write: a prompt would mix with the document`, 'flag-conflict');
   if (flags.expectPlan !== undefined) {
     if (flags.planOnly) fail('--expect-plan is for the write; --plan-only prints the plan hash to pass it', 'flag-conflict');
-    if (!PLAN_HASH.test(flags.expectPlan)) fail(`--expect-plan takes the 64-character planHash that \`${command} --plan-only\` prints`, 'bad-plan-hash');
+    if (!PLAN_HASH.test(flags.expectPlan)) fail('the plan hash is not a 64-character planHash; nothing was changed', 'bad-plan-hash', `pass the planHash that \`${command} --plan-only\` prints as --expect-plan, unchanged`);
   }
   if (flags.json && !flags.planOnly) humanOut = process.stderr;
 }
@@ -251,8 +251,8 @@ function writeJsonFlags(flags: JsonFlags & { planOnly?: boolean; yes?: boolean; 
 /** Refuse a write whose plan is not the one reviewed. */
 function assertExpectedPlan(expected: string | undefined, actual: string, command: string): void {
   if (expected === undefined || expected === actual) return;
-  fail(`the plan is not the one reviewed (expected ${expected}, now ${actual}); nothing was changed. The tree, the server or the flags changed since, or it was planned on another machine: ` +
-    `run the same ${command} command with --plan-only in place of --expect-plan (the same flags and connection), review it, and pass its new planHash`, 'plan-stale');
+  fail(`the plan is not the one reviewed (expected ${expected}, now ${actual}); nothing was changed. The tree, the server or the options changed since, or it was planned on another machine`, 'plan-stale',
+    `run the same ${command} command with --plan-only in place of --expect-plan (the same flags and connection), review it, and pass its new planHash`);
 }
 
 // --- backups ------------------------------------------------------------------
@@ -494,7 +494,7 @@ async function envFileFor(root: string, flags: EnvFlags, conn?: Connection): Pro
     await assertNoSwapPending(conn.dotenv);
     return conn.dotenv;
   }
-  fail(`both ${local} and profile ${conn.profile}'s env file ${conn.dotenv} exist; pass --dotenv to choose one, or remove the one that is stale`, 'env-ambiguous');
+  fail(`both ${local} and profile ${conn.profile}'s env file ${conn.dotenv} exist, and it is unclear which holds the secrets; nothing was done`, 'env-ambiguous', 'pass --dotenv to choose one, or remove the one that is stale');
 }
 
 /**
@@ -585,8 +585,8 @@ function assertEnvComplete(tree: CanonicalConfig, server: CanonicalConfig, env: 
         ? `drop --dotenv to use profile ${conn.profile}'s env file ${conn.dotenv}`
         : `pass --dotenv <file>, or ${conn.profile ? `give profile ${conn.profile} one at a terminal with \`channelvault profile set ${conn.profile} --dotenv <absolute path>\`` : 'use a connection profile with a dotenv'}`;
     const what = `no value for ${missing.join(', ')}, so those secrets can't be compared`;
-    if (!existsSync(envFile)) fail(`there is no env file at ${envFile}: ${what}; ${fix}`, 'env-missing');
-    fail(`${envFile} has ${what}; add them, or ${fix}`, 'env-incomplete');
+    if (!existsSync(envFile)) fail(`there is no env file at ${envFile}: ${what}`, 'env-missing', fix);
+    fail(`${envFile} has ${what}`, 'env-incomplete', `add them, or ${fix}`);
   }
   return unset(treeOnly);
 }
@@ -849,7 +849,7 @@ function assertTreeInstallation(treeServerId: string | undefined, serverId: stri
 
 function assertTree(root: string): void {
   if (!existsSync(path.join(root, 'server', 'configuration.json'))) {
-    fail(`${root} is not a channelvault tree (missing server/configuration.json). Run 'pull' or 'explode' first.`);
+    fail(`${root} is not a channelvault tree (missing server/configuration.json). Pull or explode into it first.`, 'not-a-tree');
   }
 }
 
@@ -905,11 +905,11 @@ async function assertCompatibleOrigin(
     wants === 'live'
       ? `this working tree was exploded from an XML backup, but 'push' sends to a live server. ` +
         `The two transports use different config shapes and the normalization bridge is not implemented yet, ` +
-        `so pushing would upload a config the Mirth API cannot parse. Seed the tree with 'pull' instead, or pass --ignore-origin to override.`
+        `so pushing would upload a config the Mirth API cannot parse. Seed the tree with 'pull' instead.`
       : `this working tree was pulled from a live server, but 'implode' writes a backup XML. ` +
         `The two transports use different config shapes and the normalization bridge is not implemented yet, ` +
-        `so imploding would produce malformed XML. Re-create the tree with 'explode' from a backup, or pass --force to override.`;
-  fail(msg);
+        `so imploding would produce malformed XML. Re-create the tree with 'explode' from a backup.`;
+  fail(msg, undefined, wants === 'live' ? 'pass --ignore-origin to override' : 'pass --force to override');
 }
 
 /** Commander collector for a repeatable option; undefined until first used. */
@@ -922,7 +922,7 @@ function collect(value: string, previous: string[] | undefined): string[] {
 async function bindingProblems(root: string, serverId: string): Promise<string[]> {
   const meta = await readMeta(root);
   if (meta?.serverId === serverId) return [];
-  return [`this tree's baseline belongs to ${meta?.serverId ? `installation ${meta.serverId}` : 'an unknown installation'}, not the target (${serverId}); pull the target and merge your edits, or review with 'adopt <dir> --plan-only' and run 'adopt <dir>' to establish its baseline; --force does not bypass installation binding`];
+  return [`this tree's baseline belongs to ${meta?.serverId ? `installation ${meta.serverId}` : 'an unknown installation'}, not the target (${serverId}); pull the target and merge your edits, or review an adopt plan and adopt the tree to establish its baseline; forcing the push does not bypass installation binding`];
 }
 
 async function xmlProblems(root: string, config: CanonicalConfig): Promise<string[]> {
@@ -977,24 +977,34 @@ function planProblems(plan: ShownPlan, flags: { allowDeletes?: boolean; force?: 
   if (plan.conflicts.length > 0 && !flags.force) {
     problems.push(
       `changed on the server since the last pull:\n  ${plan.conflicts.join('\n  ')}\n` +
-        `pull (and merge) first, or pass --force to overwrite the server's version`,
+        `pull (and merge) first, or force the push to overwrite the server's version`,
     );
   }
   const deletes = plan.changes.filter((c) => c.op === 'delete').length;
   if (deletes > 0 && !flags.allowDeletes) {
-    problems.push(`the plan deletes ${deletes} resource(s) from the server; pass --allow-deletes, or narrow the push`);
+    problems.push(`the plan deletes ${deletes} resource(s) from the server; allow deletes, or narrow the push`);
   }
   return problems;
+}
+
+/** The flags behind planProblems' and wholeServerProblems' wording, for the CLI's hint line. */
+function problemsHint(plan: { conflicts: string[]; changes: Array<{ op: string }>; serverOnly?: string[] }, flags: { allowDeletes?: boolean; force?: boolean }): string | undefined {
+  const serverOnly = plan.serverOnly?.length ?? 0;
+  const options = [
+    ...((plan.conflicts.length > 0 || serverOnly > 0) && !flags.force ? ['pass --force to overwrite what changed on the server'] : []),
+    ...((serverOnly > 0 || plan.changes.some((c) => c.op === 'delete')) && !flags.allowDeletes ? ['pass --allow-deletes to delete'] : []),
+  ];
+  return options.length ? `after review, if a person agrees: ${options.join('; ')}` : undefined;
 }
 
 /** What stops a whole-server replace: the scoped checks, plus resources the tree never had (deleted by a replace). */
 function wholeServerProblems(plan: Plan, flags: { allowDeletes?: boolean; force?: boolean }): string[] {
   const problems: string[] = [];
   if (plan.serverOnly.length > 0 && !flags.force) {
-    problems.push('the replace would delete resources created on the server since the last pull; pull first, or pass --force (and --allow-deletes)');
+    problems.push('the replace would delete resources created on the server since the last pull; pull first, or force the push (and allow deletes)');
   }
   const deletions = plan.changes.filter((c) => c.op === 'delete').length + plan.serverOnly.length;
-  if (deletions > 0 && !flags.allowDeletes) problems.push(`the replace deletes ${deletions} resource(s) from the server; pass --allow-deletes`);
+  if (deletions > 0 && !flags.allowDeletes) problems.push(`the replace deletes ${deletions} resource(s) from the server; allow deletes to go ahead`);
   if (plan.conflicts.length > 0 && !flags.force) problems.push(...planProblems({ ...plan, changes: [] }, flags));
   return problems;
 }
@@ -1119,7 +1129,7 @@ async function pushConfigMapKeys(
   const current = await client.getServerConfiguration();
   const moved = configMapMoved(named, planned, current);
   if (moved.length > 0 && !flags.force) {
-    fail(`changed on the server just before saving the configuration map: ${moved.map(mapKeyLabel).join(', ')}; nothing was saved. Pull and try again, or pass --force`);
+    fail(`changed on the server just before saving the configuration map: ${moved.map(mapKeyLabel).join(', ')}; nothing was saved`, 'plan-stale', 'pull and try again, or pass --force');
   }
   try {
     await client.putConfigurationMap(mergeConfigMap(current, local, changed));
@@ -1188,7 +1198,7 @@ async function scopedPush(
   // A redeploy starts the channel again at once, so pausing it would protect nothing.
   const pausedAndRedeployed = (live.pause?.rows ?? []).filter((r) => r.change && toDeploy.includes(r.id)).map((r) => r.name);
   if (pausedAndRedeployed.length) {
-    problems.push(`--pause names channels this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
+    problems.push(`the channels to pause include ones this push redeploys, which restarts them mid-push: ${pausedAndRedeployed.join(', ')}; pause only the channels upstream of what you push, or push these separately`);
   }
   const notRedeployedPlan = deploys.skipped.map((s) => ({ name: nameOf(s.id), reason: s.reason }));
   const hash = planHash(await planHashKey(), {
@@ -1245,7 +1255,7 @@ async function scopedPush(
     return undefined;
   }
   assertExpectedPlan(flags.expectPlan, hash, 'push');
-  if (problems.length > 0) fail(problems.join('\n'));
+  if (problems.length > 0) fail(problems.join('\n'), undefined, problemsHint({ conflicts: shown.conflicts, changes: shown.changes }, flags));
   const result: PushResult = {
     mode: 'scoped', planHash: hash, pushed: 0, changes: [], backup: null,
     deploy: flags.deploy ? { deployed: [], notDeployed: notRedeployedPlan, failed: [] } : null,
@@ -1264,7 +1274,7 @@ async function scopedPush(
   const fresh = await client.getServerConfiguration();
   const moved = [...configMapMoved(mapKeys, remote, fresh).map(mapKeyLabel), ...changedSince(plan, remote, fresh)];
   if (moved.length > 0 && !flags.force) {
-    fail(`changed on the server while this push was being confirmed:\n  ${moved.join('\n  ')}\npull and try again, or pass --force`);
+    fail(`changed on the server while this push was being confirmed:\n  ${moved.join('\n  ')}\nnothing was changed`, 'plan-stale', 'pull and try again, or pass --force');
   }
   // Apply against the fresh snapshot, so whatever is sent for resources
   // outside the plan (the rest of the library list) is the server's latest.
@@ -1273,7 +1283,7 @@ async function scopedPush(
   const afterBackup = await client.getServerConfiguration();
   const changedDuringBackup = [...configMapMoved(mapKeys, fresh, afterBackup).map(mapKeyLabel), ...changedSince(plan, fresh, afterBackup)];
   if (!flags.force && changedDuringBackup.length) {
-    fail(`changed on the server during backup: ${changedDuringBackup.join(', ')}; pull and try again`);
+    fail(`changed on the server during backup: ${changedDuringBackup.join(', ')}; nothing was pushed`, 'plan-stale', 'pull and try again');
   }
   await assertBinding(client, root);
   await live.pause?.pause();
@@ -1460,7 +1470,7 @@ async function wholeServerPush(
     return undefined;
   }
   assertExpectedPlan(flags.expectPlan, hash, 'push');
-  if (problems.length > 0) fail(problems.join('\n'));
+  if (problems.length > 0) fail(problems.join('\n'), undefined, problemsHint(plan, flags));
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
     return undefined;
@@ -1469,19 +1479,19 @@ async function wholeServerPush(
   // overwritten without having been shown.
   const fresh = await client.getServerConfiguration();
   if (!sameServerConfig(remote, fresh) && !flags.force) {
-    fail('the server changed while this push was being confirmed; pull and try again, or pass --force');
+    fail('the server changed while this push was being confirmed; nothing was changed', 'plan-stale', 'pull and try again, or pass --force');
   }
   // Force permits concurrent edits, but never grants deletion consent.
   const freshPlan = planPush(local, fresh, {}, known, { wholeReplace: true });
   if (!flags.allowDeletes && (freshPlan.serverOnly.length > 0 || freshPlan.changes.some(c => c.op === 'delete'))) {
-    fail('the replace now deletes resources from the server; review the new plan and pass --allow-deletes');
+    fail('the replace now deletes resources from the server, which the plan did not allow; nothing was changed', 'plan-stale', 'review the new plan and pass --allow-deletes');
   }
   const backup = await backupBeforePush(client, live.conn, flags);
   const afterBackup = await client.getServerConfiguration();
-  if (!sameServerConfig(fresh, afterBackup) && !flags.force) fail('the server changed during backup; pull and try again');
+  if (!sameServerConfig(fresh, afterBackup) && !flags.force) fail('the server changed during backup; nothing was pushed', 'plan-stale', 'pull and try again');
   const finalPlan = planPush(local, afterBackup, {}, known, { wholeReplace: true });
   if (!flags.allowDeletes && (finalPlan.serverOnly.length || finalPlan.changes.some(c => c.op === 'delete'))) {
-    fail('the replace now deletes resources from the server; review the new plan and pass --allow-deletes');
+    fail('the replace now deletes resources from the server, which the plan did not allow; nothing was pushed', 'plan-stale', 'review the new plan and pass --allow-deletes');
   }
   await assertBinding(client, root);
   await live.pause?.pause();
@@ -1910,15 +1920,18 @@ addBackupDirFlags(addEnvFlag(addConnectionFlags(
 ))).action(
   async (dir: string, flags: PushFlags & EnvFlags) => {
     if (flags.wholeServer && (flags.channel || flags.library || flags.globalScripts || flags.configMapKey)) {
-      fail('--whole-server replaces everything; it cannot be combined with --channel, --library, --global-scripts or --config-map-key');
+      fail('a whole-server push replaces everything, so it cannot be limited to channels, libraries, the global scripts or configuration-map keys', 'flag-conflict',
+        'drop --whole-server, or --channel, --library, --global-scripts and --config-map-key');
     }
-    if (flags.overwriteConfigMap && !flags.wholeServer) fail('--overwrite-config-map needs --whole-server');
+    if (flags.overwriteConfigMap && !flags.wholeServer) fail('overwriting the configuration map is part of a whole-server push only', 'flag-conflict', 'add --whole-server, or drop --overwrite-config-map');
     if (flags.wholeServer && (flags.deployNew || flags.deployAll)) {
-      fail(`${flags.deployNew ? '--deploy-new' : '--deploy-all'} cannot be combined with --whole-server: with --deploy, Mirth redeploys every channel as part of the replace`, 'flag-conflict');
+      fail(`a whole-server push cannot also deploy ${flags.deployNew ? 'new' : 'all'} channels: deploying with it, Mirth redeploys every channel as part of the replace`, 'flag-conflict',
+        `drop ${flags.deployNew ? '--deploy-new' : '--deploy-all'} (--deploy is enough)`);
     }
     if (flags.deployNew || flags.deployAll) flags.deploy = true;
     if (flags.pause && flags.wholeServer && flags.deploy) {
-      fail('--pause cannot be combined with --whole-server --deploy: Mirth redeploys every channel, the paused ones too, which starts them again mid-push', 'flag-conflict');
+      fail('pausing channels cannot be combined with a whole-server push that deploys: Mirth redeploys every channel, the paused ones too, which starts them again mid-push', 'flag-conflict',
+        'drop --pause, or --deploy');
     }
     const root = path.resolve(dir);
     assertTree(root);
@@ -3110,7 +3123,7 @@ program.parseAsync().catch(async (err: unknown) => {
   if (err instanceof CommanderError) return;
   process.stderr.write(`error: ${scrubKnown(describeError(err))}\n`);
   const code = (err as { code?: unknown } | null)?.code;
-  const hint = typeof code === 'string' ? await certificateHint(code) : undefined;
+  const hint = err instanceof ReasonError && err.hint ? scrubKnown(err.hint) : typeof code === 'string' ? await certificateHint(code) : undefined;
   if (hint) process.stderr.write(`hint: ${hint}\n`);
   if (!(err instanceof ReasonError) && err instanceof Error && process.env.CHANNELVAULT_DEBUG) {
     process.stderr.write(`${scrubKnown(err.stack ?? '')}\n`);
