@@ -44,6 +44,8 @@ export interface Connection {
   serverId?: string;
   /** A profile's env file. */
   dotenv?: string;
+  /** A profile's `logAck`; no flag or environment variable sets it. */
+  logAck?: boolean;
 }
 
 export interface SelectionInput {
@@ -103,6 +105,7 @@ function fromProfile(name: string, input: SelectionInput, source: ConnectionSour
     profile: name,
     ...(profile.serverId ? { serverId: profile.serverId } : {}),
     ...(profile.dotenv ? { dotenv: profile.dotenv } : {}),
+    ...(profile.logAck ? { logAck: true } : {}),
   };
 }
 

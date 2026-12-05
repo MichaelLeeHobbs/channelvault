@@ -58,11 +58,13 @@ export interface Profile {
   serverId?: string;
   /** Absolute path of the env file for trees pulled with this profile. */
   dotenv?: string;
+  /** `logs errors` keeps a receiver's acknowledgment (HL7 ACK) in error text; set only by a person at a terminal. */
+  logAck?: boolean;
 }
 
 export type Profiles = Record<string, Profile>;
 
-const FIELDS: ReadonlyArray<keyof Profile> = ['host', 'port', 'user', 'https', 'insecure', 'tlsFingerprint', 'serverId', 'dotenv'];
+const FIELDS: ReadonlyArray<keyof Profile> = ['host', 'port', 'user', 'https', 'insecure', 'tlsFingerprint', 'serverId', 'dotenv', 'logAck'];
 
 /** Names double as `credentials` keys and shell arguments. */
 export const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -103,7 +105,7 @@ export function profileProblems(profiles: unknown): string[] {
     if (typeof p.host !== 'string' || p.host === '' || /[\s/]/.test(p.host)) problems.push(`${at}: host must be a host name or address`);
     if (!Number.isInteger(p.port) || (p.port as number) < 1 || (p.port as number) > 65535) problems.push(`${at}: port must be a whole number from 1 to 65535`);
     if (typeof p.user !== 'string' || p.user === '') problems.push(`${at}: user must be a non-empty string`);
-    for (const flag of ['https', 'insecure'] as const) {
+    for (const flag of ['https', 'insecure', 'logAck'] as const) {
       if (p[flag] !== undefined && typeof p[flag] !== 'boolean') problems.push(`${at}: ${flag} must be true or false`);
     }
     if (p.serverId !== undefined && (typeof p.serverId !== 'string' || p.serverId === '')) problems.push(`${at}: serverId must be a non-empty string`);

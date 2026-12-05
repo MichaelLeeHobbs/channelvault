@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client, InMemoryTransport, type CallToolResult } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { ACK_WITHHELD } from '../src/client/logs.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 import { runCli } from './helpers/cli.js';
@@ -211,6 +212,27 @@ describe('boundaries', () => {
     const result = await client.callTool({ name: 'tree_channels', arguments: { dir: 'tree' } }) as CallToolResult;
     expect(result.isError).toBe(true);
     expect(textOf(result)).not.toContain('Retired-Value-0042');
+  });
+
+  it("withhold a receiver's acknowledgment from logs_errors unless the profile shows it, and take no argument that shows it", async () => {
+    const nack = 'NACK sent from receiver. (Error)\nACC-RECEIVER-TEXT\n\nMSH|^~\\&|RECV|FAC|SEND|FAC|20260101000000||ACK|1|P|2.3\rMSA|AE|1|ACC-RECEIVER-TEXT';
+    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
+    handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
+    const connectorMessage = { metaDataId: 1, connectorName: 'To PACS', status: 'ERROR', processingErrorContent: { content: nack } };
+    const body = { list: { message: { messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } } } };
+    handlers.push((r) => (r.path === '/api/channels/c1/messages' ? { status: 200, body } : undefined));
+    const connector = (data: Record<string, unknown>) => (data as { channels: Array<{ messages: Array<{ connectors: Array<Record<string, unknown>> }> }> }).channels[0]!.messages[0]!.connectors[0];
+
+    const withheld = await call('logs_errors', { profile: 'test' });
+    expect(JSON.stringify(withheld)).not.toMatch(/ACC-RECEIVER-TEXT|MSH|MSA/);
+    expect(connector(withheld)).toMatchObject({ processing: `NACK sent from receiver. (Error)\n${ACK_WITHHELD}`, withheld: ['processing'] });
+    for (const extra of [{ logAck: true }, { showAck: true }]) {
+      expect(await failure('logs_errors', { profile: 'test', ...extra })).toMatchObject({ code: 'input-invalid' });
+    }
+
+    const profiles = { test: { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId, logAck: true } };
+    await writeFile(path.join(config, 'profiles.json'), JSON.stringify({ profiles }));
+    expect(connector(await call('logs_errors', { profile: 'test' }))).toMatchObject({ processing: nack, withheld: [] });
   });
 
   it('refuse a log limit over 1000 with the code the CLI uses, [bad-limit]', async () => {

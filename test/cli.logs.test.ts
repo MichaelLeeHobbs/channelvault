@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { ACK_WITHHELD } from '../src/client/logs.js';
 import type { CanonicalConfig } from '../src/types.js';
 import { startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
 import { runCli, startCli } from './helpers/cli.js';
@@ -335,6 +336,52 @@ describe('logs errors', () => {
     on('/extensions/dashboardstatus/connectionLogs/c1', () => ({ status: 200, body: { 'linked-list': null } }));
     const conns = await run('logs', 'connections', '--channel', 'ADT Router', '--dotenv', envFile, '--json');
     expect((JSON.parse(conns.stdout) as { channels: Array<{ name: string }> }).channels).toEqual([{ id: 'c1', name: 'ADT <redacted>' }]);
+  });
+
+  describe("a receiver's acknowledgment", () => {
+    const NACK = 'NACK sent from receiver. (Error)\nACC-RECEIVER-TEXT\n\nMSH|^~\\&|RECV-APP|RECV-FAC|SEND|FAC|20260101000000||ACK^R01|1|P|2.3\rMSA|AE|1|ACC-RECEIVER-TEXT';
+    type ErrorsDoc = { logAck: boolean; channels: Array<{ messages: Array<{ connectors: Array<{ response: string; withheld: string[] }> }> }> };
+    let config: string;
+    beforeEach(async () => {
+      const connectorMessage = { metaDataId: 1, connectorName: 'To PACS', status: 'ERROR', responseErrorContent: { content: NACK } };
+      const body = { list: { message: { messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } } } };
+      handlers.unshift(r => (r.path === '/api/channels/c1/messages' ? { status: 200, body } : undefined));
+      config = path.join(dir, 'config');
+      await mkdir(config);
+      await writeFile(path.join(config, 'credentials'), `on=${PASSWORD}\noff=${PASSWORD}\n`);
+      const profile = { host: '127.0.0.1', port: mirth.port, user: 'u', https: false };
+      await writeFile(path.join(config, 'profiles.json'), JSON.stringify({ profiles: { on: { ...profile, logAck: true }, off: profile } }));
+    });
+    const runAs = (profile: string, ...args: string[]) => runCli(['logs', 'errors', '--channel', 'ADT Router', '--profile', profile, ...args], {
+      CHANNELVAULT_CONFIG_DIR: config, MIRTH_HOST: '', MIRTH_PORT: '', MIRTH_USER: '', MIRTH_PASS: '', MIRTH_PROFILE: '',
+    });
+
+    it('is withheld by default, as text and as JSON, and marked in JSON', async () => {
+      for (const r of [await run('logs', 'errors', '--channel', 'ADT Router', '--json'), await runAs('off', '--json')]) {
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stdout).not.toMatch(/ACC-RECEIVER-TEXT|MSH|MSA/);
+        const doc = JSON.parse(r.stdout) as ErrorsDoc;
+        expect(doc.logAck).toBe(false);
+        expect(doc.channels[0]!.messages[0]!.connectors[0]).toMatchObject({ response: `NACK sent from receiver. (Error)\n${ACK_WITHHELD}`, withheld: ['response'] });
+      }
+      const text = await run('logs', 'errors', '--channel', 'ADT Router');
+      expect(text.status, text.stderr).toBe(0);
+      expect(text.stdout).toContain(ACK_WITHHELD);
+      expect(text.stdout).not.toMatch(/ACC-RECEIVER-TEXT|MSH|MSA/);
+    });
+
+    it("is shown only for a profile a person set to show it, and no flag widens it", async () => {
+      const r = await runAs('on', '--json');
+      expect(r.status, r.stderr).toBe(0);
+      const doc = JSON.parse(r.stdout) as ErrorsDoc;
+      expect(doc.logAck).toBe(true);
+      expect(doc.channels[0]!.messages[0]!.connectors[0]).toMatchObject({ response: NACK, withheld: [] });
+      for (const flag of ['--log-ack', '--show-ack']) {
+        const widened = await run('logs', 'errors', '--channel', 'ADT Router', flag);
+        expect(widened.status).not.toBe(0);
+        expect(widened.stdout).not.toContain('ACC-RECEIVER-TEXT');
+      }
+    });
   });
 
   it('as text, names the channel, the count and each connector\'s error', async () => {

@@ -327,6 +327,27 @@ describe('profile set and profile remove', () => {
     expect(await savedCredentials()).toBe(`gov=${PASSWORD}\npinned=${PASSWORD}\n`);
   });
 
+  it('turns log-ack on and off only at a terminal, without logging in or touching anything else', async () => {
+    const refused = await run(['profile', 'set', 'gov', '--log-ack']);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('[no-terminal]');
+    expect((await savedProfiles()).gov).toEqual(profiles.gov);
+
+    const on = await atTerminal(['profile', 'set', 'gov', '--log-ack']).finished;
+    expect(on.status, on.stderr).toBe(0);
+    expect(on.stdout).toContain('updated profile gov: logAck off -> on');
+    expect(on.stdout).toContain('can hold patient data');
+    expect((await savedProfiles()).gov).toEqual({ ...profiles.gov, logAck: true });
+    const list = JSON.parse((await run(['profile', 'list', '--json'])).stdout) as { profiles: Array<{ logAck: boolean }> };
+    expect(list.profiles[0]!.logAck).toBe(true);
+
+    const off = await atTerminal(['profile', 'set', 'gov', '--no-log-ack']).finished;
+    expect(off.status, off.stderr).toBe(0);
+    expect(off.stdout).toContain('logAck on -> off');
+    expect((await savedProfiles()).gov).toEqual(profiles.gov);
+    expect(mirth.requests.filter(q => q.path.endsWith('/users/_login'))).toHaveLength(0);
+  });
+
   it('refuses an empty change, a shared env file, and one git would commit, as profile add does', async () => {
     const shared = path.join(dir, 'shared.env');
     await saveProfile('other', { dotenv: shared });

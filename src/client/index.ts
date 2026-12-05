@@ -33,7 +33,7 @@ import { withDerivedChannelLinks } from './associations.js';
 import { elementsOf, wrapped } from './shape.js';
 import {
   connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf,
-  type ConnectionLogItem, type ErroredMessage, type EventItem, type ServerLogItem,
+  type ConnectionLogItem, type ErroredMessage, type ErroredMessagesOptions, type EventItem, type ServerLogItem,
 } from './logs.js';
 import { ReasonError } from '../profiles.js';
 
@@ -181,7 +181,7 @@ export interface MirthClientExt extends MirthClient {
   /** Messages with an errored connector since `since`; null when the channel has never been deployed, so it has no message store. */
   countErroredMessages(channelId: string, since?: Date): Promise<number | null>;
   /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
-  getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number): Promise<ErroredMessage[]>;
+  getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number, options?: ErroredMessagesOptions): Promise<ErroredMessage[]>;
 }
 
 export interface EventFilter {
@@ -529,14 +529,14 @@ class MirthClientImpl implements MirthClientExt {
     return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
   }
 
-  async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0): Promise<ErroredMessage[]> {
+  async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0, options: ErroredMessagesOptions = {}): Promise<ErroredMessage[]> {
     // Without includeContent the error text is left out too (verified on
     // 4.5.2), so content comes over the wire and erroredMessagesOf drops it.
     const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
       query: { status: 'ERROR', limit, offset, includeContent: true, startDate: since ? mirthDate(since) : undefined },
       headers: { Accept: 'application/json' },
     });
-    return erroredMessagesOf(await this.readJson(response, 'messages'));
+    return erroredMessagesOf(await this.readJson(response, 'messages'), options);
   }
 
   private async extensionJson(path: string, query: Record<string, unknown>, extension: string, what: string): Promise<unknown> {

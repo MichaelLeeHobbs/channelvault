@@ -40,6 +40,8 @@ export interface EventItem {
   attributes: Record<string, string | null>;
 }
 
+export type ErrorKind = 'processing' | 'postProcessor' | 'response';
+
 export interface ConnectorError {
   metaDataId: number;
   name: string;
@@ -47,6 +49,8 @@ export interface ConnectorError {
   processing: string | null;
   postProcessor: string | null;
   response: string | null;
+  /** The texts whose receiver acknowledgment was replaced with `ACK_WITHHELD`. */
+  withheld: ErrorKind[];
 }
 
 export interface ErroredMessage {
@@ -147,6 +151,8 @@ export function countOf(json: unknown, what: string): number {
   return n;
 }
 
+const ERROR_KINDS: readonly ErrorKind[] = ['processing', 'postProcessor', 'response'];
+
 /** An error's text: 3.x and later send `<kind>ErrorContent.content`; older servers sent `<kind>Error`. */
 function errorText(cm: Obj, kind: string): string | null {
   const content = cm[`${kind}ErrorContent`];
@@ -154,12 +160,46 @@ function errorText(cm: Obj, kind: string): string | null {
   return text ?? str(cm[`${kind}Error`]);
 }
 
+export const ACK_WITHHELD = '[receiver acknowledgment withheld; a person can show it with: channelvault profile set <profile> --log-ack]';
+
+// Mirth's HL7 v2 response validator writes this line first, then the receiver's
+// MSA-3 or ERR text, then the ACK itself. The parenthesis names the ACK code.
+const NACK_SUMMARY = /^NACK sent from receiver\. \((?:Error|Rejected)\)$/;
+const NACK_ANYWHERE = /NACK sent from receiver/i;
+// A segment is a three-character id and the field separator (MSH-1, usually
+// "|"). Receivers join segments with "\r", and JSON-escaped text carries it as
+// a literal backslash-r. MSH-2 is four encoding characters (five from v2.7),
+// doubled backslashes once escaped.
+const SEGMENT_START = /(?:^|[\r\n\u2028\u2029\f\v\0]|\\[rn])[^\S\r\n]*[A-Z][A-Z0-9]{2}\|/;
+const MSH_ANYWHERE = /MSH([^A-Za-z0-9\s])[^A-Za-z0-9\s]{4,8}\1/;
+// HL7 v2 as XML (<MSH>, <MSA.3>), raw or XML-escaped.
+const HL7_XML = /(?:<|&lt;)\/?(?:MSH|MSA|ERR)(?:\.|>|&gt;)/;
+
+/**
+ * Text holding a receiver's acknowledgment becomes Mirth's summary line (only
+ * when it is exactly that) and `ACK_WITHHELD`; other text is unchanged. Every
+ * other line goes, since what a receiver writes there is up to the receiver.
+ */
+export function withholdAck(text: string): { text: string; withheld: boolean } {
+  if (![NACK_ANYWHERE, SEGMENT_START, MSH_ANYWHERE, HL7_XML].some(re => re.test(text))) return { text, withheld: false };
+  const [first = '', ...rest] = text.trim().split(/\r\n|\r|\n/);
+  const summary = NACK_SUMMARY.test(first.trim()) ? first.trim() : null;
+  if (summary !== null && rest.join('').trim() === '') return { text, withheld: false };
+  return { text: summary === null ? ACK_WITHHELD : `${summary}\n${ACK_WITHHELD}`, withheld: true };
+}
+
+export interface ErroredMessagesOptions {
+  /** A profile's `logAck`, which only a person sets: keep the receiver's acknowledgment. */
+  showAck?: boolean;
+}
+
 /**
  * GET /channels/{id}/messages: each message's id, received date, and the
  * connectors that errored with their error text. Everything else (raw,
- * transformed and sent content, maps) is dropped here.
+ * transformed and sent content, maps) is dropped here, and so is a
+ * receiver's acknowledgment unless `showAck` (see `withholdAck`).
  */
-export function erroredMessagesOf(json: unknown): ErroredMessage[] {
+export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions = {}): ErroredMessage[] {
   const messages = elementsOf(wrapped(json, 'list', 'messages')?.message);
   return messages.map((m) => {
     const message = (m ?? {}) as Obj;
@@ -168,14 +208,22 @@ export function erroredMessagesOf(json: unknown): ErroredMessage[] {
       const cm = ((e ?? {}) as Obj).connectorMessage;
       if (cm === null || typeof cm !== 'object') return [];
       const c = cm as Obj;
-      const found = {
+      const found: ConnectorError = {
         metaDataId: num(c.metaDataId) ?? 0,
         name: str(c.connectorName) ?? '',
         status: str(c.status) ?? '',
         processing: errorText(c, 'processing'),
         postProcessor: errorText(c, 'postProcessor'),
         response: errorText(c, 'response'),
+        withheld: [],
       };
+      for (const kind of options.showAck ? [] : ERROR_KINDS) {
+        const text = found[kind];
+        if (text === null) continue;
+        const result = withholdAck(text);
+        found[kind] = result.text;
+        if (result.withheld) found.withheld.push(kind);
+      }
       return found.status === 'ERROR' || found.processing || found.postProcessor || found.response ? [found] : [];
     }).sort((a, b) => a.metaDataId - b.metaDataId);
     return { messageId: num(message.messageId) ?? 0, receivedDate: isoOf(message.receivedDate), connectors };

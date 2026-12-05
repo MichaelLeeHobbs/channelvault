@@ -115,6 +115,10 @@ It guarantees that what is applied is what was shown. It doesn't prove a person 
 
 `logs` redacts the connection password, the env file's values and credentials in known formats, but **log lines and exception text can quote patient data** or a credential in a shape no rule knows. Summarise what failed (channel, connector, error kind, count); don't copy log or error text into files, commits, tickets or messages. `logs errors` never returns message content.
 
+`logs errors` also withholds a receiver's acknowledgment by default: in error text that mentions `NACK sent from receiver` or holds HL7 segments, it keeps Mirth's summary line and replaces the receiver's text and the ACK with `[receiver acknowledgment withheld; …]`. In `--json`, each connector's `withheld` lists the texts this happened to, so text that is missing isn't mistaken for text that is empty. The summary, the `ERROR` status and the counts are enough to say what failed. Only a person can show acknowledgments, per profile, with `profile set <name> --log-ack` at a terminal; no flag or MCP argument does it, so don't look for one.
+
+`logs server` returns whatever the channels' own scripts write with `logger.info`, `logger.error` and the like. Those scripts are the repository's code, and they can log patient fields: treat server log lines as possible patient data too.
+
 ## Reason codes
 
 Every error starts with a reason code in brackets. Route on the code, not the wording. **Who** says who fixes it: `agent`, you can correct your own command or files; `person`, stop and tell them, quoting the message.

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf } from '../src/client/logs.js';
+import { ACK_WITHHELD, connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf, withholdAck } from '../src/client/logs.js';
 import { mirthDate } from '../src/client/index.js';
 import { atLeast, eventLevels, mapLimit, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
 import { redactServerText, scrub, serverTextSecrets } from '../src/secrets/scrub.js';
@@ -67,9 +67,80 @@ describe('errored messages', () => {
     expect(erroredMessagesOf(json)[0]!.connectors[0]!.processing).toBe('boom');
   });
 
+  it('marks nothing withheld when no text holds an acknowledgment', () => {
+    const json = { list: { message: { messageId: 7, connectorMessages: { entry: { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'To DB', status: 'ERROR', processingError: 'boom' } } } } } };
+    expect(erroredMessagesOf(json)[0]!.connectors[0]!.withheld).toEqual([]);
+  });
+
   it('counts are {"long": n}', () => {
     expect(countOf({ long: 4488 }, 'count')).toBe(4488);
     expect(() => countOf({}, 'count')).toThrow(/no count/);
+  });
+});
+
+describe("a receiver's acknowledgment in error text", () => {
+  const FREE_TEXT = 'patient DOE^JOHN DOB 19700101 not found';
+  const MSH = 'MSH|^~\\&|RECV-APP|RECV-FAC|SEND-APP|SEND-FAC|20260101000000||ACK^R01|0000000000|P|2.3';
+  const MSA = `MSA|AE|0000000000|${FREE_TEXT}`;
+  const ERR = `ERR|||207^Application internal error|E||||${FREE_TEXT}`;
+  const nack = (join: string) => `NACK sent from receiver. (Error)\n${FREE_TEXT}\n\n${[MSH, MSA, ERR].join(join)}`;
+  const messagesWith = (errors: Record<string, string>) => ({ list: { message: { messageId: 1, connectorMessages: { entry: { int: 1, connectorMessage: {
+    metaDataId: 1, connectorName: 'To PACS', status: 'ERROR',
+    ...Object.fromEntries(Object.entries(errors).map(([kind, text]) => [`${kind}ErrorContent`, { content: text }])),
+  } } } } } });
+  const leaks = (value: unknown) => /DOE|19700101|MSH|MSA|ERR\||RECV-/.test(JSON.stringify(value));
+
+  it.each(['processing', 'postProcessor', 'response'] as const)('withholds it from %s text by default, keeping Mirth\'s summary line', (kind) => {
+    const [connector] = erroredMessagesOf(messagesWith({ [kind]: nack('\n') }))[0]!.connectors;
+    expect(connector![kind]).toBe(`NACK sent from receiver. (Error)\n${ACK_WITHHELD}`);
+    expect(connector!.withheld).toEqual([kind]);
+    expect(leaks(connector)).toBe(false);
+  });
+
+  it('withholds segments joined by \\r, with or without the summary line', () => {
+    const [connector] = erroredMessagesOf(messagesWith({
+      processing: nack('\r'),
+      response: [MSH, MSA].join('\r'),
+      postProcessor: `Response: ${[MSH, MSA].join('\r')}`,
+    }))[0]!.connectors;
+    expect(connector).toMatchObject({ processing: `NACK sent from receiver. (Error)\n${ACK_WITHHELD}`, response: ACK_WITHHELD, postProcessor: ACK_WITHHELD });
+    expect(connector!.withheld).toEqual(['processing', 'postProcessor', 'response']);
+    expect(leaks(connector)).toBe(false);
+  });
+
+  it('withholds every line after a summary that carries receiver text on its own line', () => {
+    expect(withholdAck(`NACK sent from receiver. (Error) ${FREE_TEXT}`)).toEqual({ text: ACK_WITHHELD, withheld: true });
+    expect(withholdAck(`NACK sent from receiver. (Rejected)\r\n${FREE_TEXT}`)).toEqual({ text: `NACK sent from receiver. (Rejected)\n${ACK_WITHHELD}`, withheld: true });
+    expect(withholdAck('NACK sent from receiver. (Error)')).toEqual({ text: 'NACK sent from receiver. (Error)', withheld: false });
+  });
+
+  it.each([
+    ['MSH with another field separator, mid-line', `Error: MSH#^~\\&#RECV#FAC\rPID#1##${FREE_TEXT}`],
+    ['a JSON-escaped ACK', `Error sending: {"ack":"MSH|^~\\\\&|RECV|FAC|SEND|FAC|2026||ACK|1|P|2.3\\rMSA|AE|1|${FREE_TEXT}"}`],
+    ['an MSH with the v2.7 truncation character, on one line', `Can't parse message beginning MSH|^~\\&#|RECV|FAC|SEND|FAC|2026|${FREE_TEXT}`],
+    ['HL7 v2 as XML', `Response: <ACK><MSA><MSA.3>${FREE_TEXT}</MSA.3></MSA></ACK>`],
+    ['XML-escaped HL7 v2 as XML', `Response: &lt;MSA.3&gt;${FREE_TEXT}&lt;/MSA.3&gt;`],
+    ['a NACK summary wrapped in an exception', `ResponseValidationException: NACK sent from receiver. (Error)\n${FREE_TEXT}`],
+    ['a lower-case NACK summary', `nack sent from receiver. (error)\n${FREE_TEXT}`],
+    ['a summary whose parenthesis is not an ACK code', `NACK sent from receiver. (${FREE_TEXT})`],
+    ['a segment after a form feed', `Response:\fMSA|AE|1|${FREE_TEXT}`],
+  ])('withholds all of %s', (_, text) => {
+    expect(withholdAck(text)).toEqual({ text: ACK_WITHHELD, withheld: true });
+  });
+
+  it.each([
+    ["a JavaScript exception", "TypeError: Cannot read property 'length' of undefined (Transformer#3)\n    at Line 12"],
+    ['a connection error', 'java.net.ConnectException: Connection refused (Connection refused)\n\tat java.base/sun.nio.ch.Net.connect0(Native Method)'],
+    ['a script error that names a segment field', "Error evaluating filter: msg['PID']['PID.5'] is undefined"],
+    ['a script error quoting source that reads MSH', "LINE NUMBER: 100\nvar type = msg['MSH']['MSH.9']['MSH.9.1'].toString();"],
+  ])('leaves %s as it is', (_, text) => {
+    expect(withholdAck(text)).toEqual({ text, withheld: false });
+    expect(erroredMessagesOf(messagesWith({ processing: text }))[0]!.connectors[0]).toMatchObject({ processing: text, withheld: [] });
+  });
+
+  it('keeps the whole text when the profile opts in', () => {
+    const [connector] = erroredMessagesOf(messagesWith({ processing: nack('\r'), response: MSA }), { showAck: true })[0]!.connectors;
+    expect(connector).toMatchObject({ processing: nack('\r'), response: MSA, withheld: [] });
   });
 });
 
