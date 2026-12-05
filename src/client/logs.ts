@@ -180,8 +180,8 @@ const nonBlank = (v: unknown): string | null => {
  * A destination's response, as Mirth stores it (seen on 4.5.2): `response.content`
  * is a serialized Response, `<response><status/><message/><error/><statusMessage/></response>`.
  * `new Response(ERROR, 'reason')` puts the reason in `<message>`, the response
- * data; the three-argument form puts it in `<statusMessage>`. Nothing else in
- * it is read, and anything that isn't that shape reads as no response.
+ * data; the three-argument form puts it in `<statusMessage>`. Anything that
+ * isn't that shape reads as no response.
  */
 function responseOf(cm: Obj): { statusMessage: string | null; data: string | null } {
   const stored = cm.response;
@@ -261,7 +261,7 @@ export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions
         responseData: null,
         withheld: [],
       };
-      const onlyResponseData = found.status === 'ERROR' && statusMessage === null && ERROR_KINDS.every(kind => found[kind] === null);
+      const onlyResponseData = found.status === 'ERROR' && statusMessage === null && ERROR_KINDS.every(kind => !found[kind]);
       if (onlyResponseData && data !== null) {
         found.responseData = options.showAck ? data : RESPONSE_DATA_WITHHELD;
         if (!options.showAck) found.withheld.push('responseData');

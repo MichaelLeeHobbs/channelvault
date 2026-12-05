@@ -204,6 +204,11 @@ describe("a destination's response (captured from JavaScript Writers on 4.5.2)",
     expect(JSON.stringify(c)).not.toMatch(/DOE|0042/);
   });
 
+  it('treats an empty error text as none, so the withheld response data still shows', () => {
+    const [c] = erroredMessagesOf(withResponse(responseXml('BODY-MARKER'), { responseErrorContent: { content: '' } }))[0]!.connectors;
+    expect(c).toMatchObject({ responseData: RESPONSE_DATA_WITHHELD, withheld: ['responseData'] });
+  });
+
   it('reads no response data from a connector with error text, or one that did not error', () => {
     expect(erroredMessagesOf(withResponse(responseXml('BODY-MARKER'), { processingErrorContent: { content: 'boom' } }), { showAck: true })[0]!.connectors[0])
       .toMatchObject({ processing: 'boom', responseData: null });

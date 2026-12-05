@@ -389,6 +389,7 @@ describe('logs errors', () => {
     const entry = [
       { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'To Script', status: 'ERROR', response: response('ACC-REASON-ONE', '') } },
       { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'To Other', status: 'ERROR', response: response('ACC-DATA-TWO', 'lookup failed') } },
+      { int: 3, connectorMessage: { metaDataId: 3, connectorName: 'To Login', status: 'ERROR', response: response('', `login with ${PASSWORD} refused`) } },
     ];
     handlers.unshift(r => (r.path === '/api/channels/c1/messages' ? { status: 200, body: { list: { message: { messageId: 5, connectorMessages: { entry } } } } } : undefined));
     const r = await run('logs', 'errors', '--channel', 'ADT Router');
@@ -396,6 +397,8 @@ describe('logs errors', () => {
     expect(r.stdout).toContain(`To Script [response data]:\n      ${RESPONSE_DATA_WITHHELD}`);
     expect(r.stdout).toContain('To Other [status message]:\n      lookup failed');
     expect(r.stdout).not.toMatch(/ACC-REASON-ONE|ACC-DATA-TWO/);
+    expect(r.stdout).toContain('To Login [status message]:');
+    expect(r.stdout).not.toContain(PASSWORD);
   });
 
   it('as text, names the channel, the count and each connector\'s error', async () => {
