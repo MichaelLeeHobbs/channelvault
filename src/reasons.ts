@@ -30,7 +30,7 @@ export const REASONS = {
   'config-in-repo': { means: '`CHANNELVAULT_CONFIG_DIR` is inside a git work tree.', fix: 'A person moves channelvault\'s folder outside every repository.', who: 'person' },
   'config-map-key-unknown': { means: '`--config-map-key` names a key that neither the tree nor the server has.', fix: 'Check the key\'s spelling in `server/configuration.json`.', who: 'agent' },
   'connection-not-typed': { means: 'A real `adopt` needs `--profile` or `--host` typed, since it rebinds the tree.', fix: 'Adoption is a person\'s decision.', who: 'person' },
-  'env-ambiguous': { means: 'Both the tree\'s `.env` and the profile\'s env file exist, and they differ.', fix: 'A person chooses one (`--dotenv`) or removes the stale one.', mcp: 'A person removes the stale one, or points the profile\'s `dotenv` at the right one.', who: 'person' },
+  'env-ambiguous': { means: 'Both the tree\'s `.env` and the profile\'s env file exist, and they differ.', fix: 'A person chooses one (`--dotenv`) or removes the stale one.', mcp: 'A person removes the stale one.', who: 'person' },
   'env-busy': { means: 'A pull in another checkout is replacing the env file.', fix: 'Retry when it finishes.', who: 'agent' },
   'env-conflict': { means: 'A typed `--host` would borrow `MIRTH_*` values exported for a different `MIRTH_HOST`.', fix: 'Agents pass no login options and set no `MIRTH_*`; tell a person.', who: 'person' },
   'env-incomplete': { means: 'The env file lacks values for the placeholders the message names.', fix: 'A person adds the values. Never read, print or write the env file.', who: 'person' },
@@ -84,7 +84,6 @@ export const MCP_REASONS = {
 
 export type ToolErrorCode = ReasonCode | keyof typeof MCP_REASONS;
 
-/** The fix an MCP caller is shown. */
 export function mcpFix(code: ToolErrorCode): string {
   const reason: Reason = isReasonCode(code) ? REASONS[code] : MCP_REASONS[code];
   return reason.mcp ?? reason.fix;

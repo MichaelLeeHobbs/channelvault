@@ -213,25 +213,26 @@ describe('refusals in MCP terms', () => {
     const stalePlan = await call('push_plan', { dir: 'tree', profile: 'test' });
     await rm(path.join(tree, 'channels', 'Alpha'), { recursive: true });
     const deletePlan = await call('push_plan', { dir: 'tree', profile: 'test' });
-    const calls: Array<[string, Record<string, unknown>]> = [
-      ['status', { dir: 'empty' }],
-      ['push', { dir: 'tree', profile: 'test', planHash: 'x' }],
-      ['push', { dir: 'tree', profile: 'test', planHash: stalePlan['planHash'] }],
-      ['push', { dir: 'tree', profile: 'test', planHash: deletePlan['planHash'] }],
-      ['push', { dir: 'tree', profile: 'nope', planHash: 'b'.repeat(64) }],
-      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, channels: ['Beta'] }],
-      ['push_plan', { dir: 'tree', profile: 'test', overwriteConfigMap: true }],
-      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deployNew: true }],
-      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deploy: true, pause: ['Beta'] }],
-      ['push_plan', { dir: 'tree', profile: 'test', configMapKeys: ['NO_SUCH_KEY'] }],
-      ['channel_plan', { dir: 'tree', profile: 'test', action: 'stop', channels: ['Nope'] }],
-      ['logs_server', { dir: 'tree', limit: 0 }],
-      ['logs_events', { dir: 'tree', since: 'yesterday' }],
+    const calls: Array<[string, Record<string, unknown>, string]> = [
+      ['status', { dir: 'empty' }, 'not-a-tree'],
+      ['push', { dir: 'tree', profile: 'test', planHash: 'x' }, 'bad-plan-hash'],
+      ['push', { dir: 'tree', profile: 'test', planHash: stalePlan['planHash'] }, 'plan-stale'],
+      ['push', { dir: 'tree', profile: 'test', planHash: deletePlan['planHash'] }, 'command-failed'],
+      ['push', { dir: 'tree', profile: 'nope', planHash: 'b'.repeat(64) }, 'profile-unknown'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, channels: ['Beta'] }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', overwriteConfigMap: true }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deployNew: true }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deploy: true, pause: ['Beta'] }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', configMapKeys: ['NO_SUCH_KEY'] }, 'config-map-key-unknown'],
+      ['channel_plan', { dir: 'tree', profile: 'test', action: 'stop', channels: ['Nope'] }, 'channel-unknown'],
+      ['logs_server', { dir: 'tree', limit: 0 }, 'bad-limit'],
+      ['logs_events', { dir: 'tree', since: 'yesterday' }, 'bad-since'],
     ];
-    for (const [name, args] of calls) {
+    for (const [name, args, code] of calls) {
       const result = await client.callTool({ name, arguments: args }) as CallToolResult;
       const text = textOf(result);
       expect(result.isError, `${name}: ${text}`).toBe(true);
+      expect(dataOf(text)['code'], `${name} ${JSON.stringify(args)}: ${text}`).toBe(code);
       expect(text, `${name} ${JSON.stringify(args)}`).not.toMatch(/--[a-z]/);
     }
     expect(deletePlan['wouldStop'], 'wouldStop is shown to MCP callers too').toEqual([expect.not.stringMatching(/--[a-z]/)]);

@@ -38,6 +38,10 @@ afterEach(async () => {
 
 const edit = (name: string) => writeFile(path.join(tree, 'channels', name, 'scripts', 'deploy.js'), `// ${name} edited\nreturn;`);
 const run = (...args: string[]) => runCli([...args, '--no-https'], env);
+/** push, with its backups kept out of the repository. */
+const push = (...args: string[]) => run('push', tree, '--backup-dir', path.join(dir, 'backups'), ...args);
+/** stdout as the one JSON document `--json` promises. */
+const json = (stdout: string): Record<string, unknown> => JSON.parse(stdout) as Record<string, unknown>;
 
 it('refuses a folder that is not a tree as [not-a-tree] on stderr, with no document on stdout, as other --json errors are', async () => {
   const r = await runCli(['status', dir, '--json']);
@@ -45,10 +49,6 @@ it('refuses a folder that is not a tree as [not-a-tree] on stderr, with no docum
   expect(r.stderr).toContain(`error: [not-a-tree] ${dir} is not a channelvault tree`);
   expect(r.stdout).toBe('');
 });
-/** push, with its backups kept out of the repository. */
-const push = (...args: string[]) => run('push', tree, '--backup-dir', path.join(dir, 'backups'), ...args);
-/** stdout as the one JSON document `--json` promises. */
-const json = (stdout: string): Record<string, unknown> => JSON.parse(stdout) as Record<string, unknown>;
 
 describe('status --json', () => {
   it('reports the counts and where the tree came from', async () => {

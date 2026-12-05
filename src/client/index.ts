@@ -631,8 +631,9 @@ class MirthClientImpl implements MirthClientExt {
     }
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
-      throw new Error(`the server answered ${new URL(url).pathname} with a redirect (HTTP ${response.status}${redirectTarget(url, response)}); ` +
-        'channelvault does not follow redirects, so credentials and session cookies are never sent elsewhere. Connect to the address it redirects to: check https vs --no-https, --host and --port (or MIRTH_HOST/MIRTH_PORT)');
+      throw new ReasonError(`the server answered ${new URL(url).pathname} with a redirect (HTTP ${response.status}${redirectTarget(url, response)}); ` +
+        'channelvault does not follow redirects, so credentials and session cookies are never sent elsewhere. Connect to the address it redirects to: check the connection\'s https setting, host and port',
+        undefined, 'check https vs --no-https, --host and --port (or MIRTH_HOST/MIRTH_PORT), or the profile');
     }
     return response;
   }

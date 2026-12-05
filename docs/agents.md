@@ -141,7 +141,7 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `config-in-repo` | `CHANNELVAULT_CONFIG_DIR` is inside a git work tree. | A person moves channelvault's folder outside every repository. | person |
 | `config-map-key-unknown` | `--config-map-key` names a key that neither the tree nor the server has. | Check the key's spelling in `server/configuration.json`. | agent |
 | `connection-not-typed` | A real `adopt` needs `--profile` or `--host` typed, since it rebinds the tree. | Adoption is a person's decision. | person |
-| `env-ambiguous` | Both the tree's `.env` and the profile's env file exist, and they differ. | A person chooses one (`--dotenv`) or removes the stale one. MCP: A person removes the stale one, or points the profile's `dotenv` at the right one. | person |
+| `env-ambiguous` | Both the tree's `.env` and the profile's env file exist, and they differ. | A person chooses one (`--dotenv`) or removes the stale one. MCP: A person removes the stale one. | person |
 | `env-busy` | A pull in another checkout is replacing the env file. | Retry when it finishes. | agent |
 | `env-conflict` | A typed `--host` would borrow `MIRTH_*` values exported for a different `MIRTH_HOST`. | Agents pass no login options and set no `MIRTH_*`; tell a person. | person |
 | `env-incomplete` | The env file lacks values for the placeholders the message names. | A person adds the values. Never read, print or write the env file. | person |

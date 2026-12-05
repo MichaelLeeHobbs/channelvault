@@ -925,6 +925,8 @@ async function bindingProblems(root: string, serverId: string): Promise<string[]
   return [`this tree's baseline belongs to ${meta?.serverId ? `installation ${meta.serverId}` : 'an unknown installation'}, not the target (${serverId}); pull the target and merge your edits, or review an adopt plan and adopt the tree to establish its baseline; forcing the push does not bypass installation binding`];
 }
 
+const BINDING_HINT = "to rebind the tree, review with 'adopt <dir> --plan-only' and run 'adopt <dir>'";
+
 async function xmlProblems(root: string, config: CanonicalConfig): Promise<string[]> {
   const problem = await xmlSafetyProblem(config, root);
   return problem ? [problem] : [];
@@ -932,7 +934,7 @@ async function xmlProblems(root: string, config: CanonicalConfig): Promise<strin
 
 async function assertBinding(client: MirthClientExt, root: string): Promise<void> {
   const problems = await bindingProblems(root, await client.getServerId());
-  if (problems.length) fail(problems.join('\n'));
+  if (problems.length) fail(problems.join('\n'), undefined, BINDING_HINT);
 }
 
 /** Resource ids recorded at the last pull, if this tree has them. */
@@ -1015,7 +1017,7 @@ function reportPlanOnly(
   plan: ShownPlan,
   problems: string[],
   live: Live,
-  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; planHash?: string; redeploy?: string[]; notRedeployed?: Array<{ name: string; reason: NotDeployedReason }> },
+  extra: { target: string; mode: 'scoped' | 'whole-server' | 'adopt'; planHash?: string; hint?: string | undefined; redeploy?: string[]; notRedeployed?: Array<{ name: string; reason: NotDeployedReason }> },
 ): void {
   if (flags.json) {
     writeJson({
@@ -1035,6 +1037,7 @@ function reportPlanOnly(
     return;
   }
   for (const p of problems) process.stdout.write(`a push would stop: ${p}\n`);
+  if (problems.length && extra.hint) process.stdout.write(`hint: ${extra.hint}\n`);
   if (extra.planHash) process.stdout.write(`plan hash: ${extra.planHash} (pass it as --expect-plan to push exactly this plan)\n`);
   process.stdout.write('plan only: nothing was changed\n');
 }
@@ -1181,7 +1184,9 @@ async function scopedPush(
   }
   const mapChanged = mapPlan.changes.map((c) => c.id);
   const shown = withConfigMap(plan, mapPlan);
-  const problems = [...await bindingProblems(root, live.serverId), ...planProblems(shown, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
+  const binding = await bindingProblems(root, live.serverId);
+  const problems = [...binding, ...planProblems(shown, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
+  const hint = binding.length ? BINDING_HINT : problemsHint({ conflicts: shown.conflicts, changes: shown.changes }, flags);
   const names = new Map(
     [...channelsOf(remote), ...channelsOf(local)].map((c) => [String(c['id']), String(c['name'])] as const),
   );
@@ -1219,7 +1224,7 @@ async function scopedPush(
 
   if (flags.planOnly && flags.json) {
     const redeploy = flags.deploy ? { redeploy: toDeploy.map(nameOf), notRedeployed: notRedeployedPlan } : {};
-    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash, ...redeploy });
+    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash, hint, ...redeploy });
     return undefined;
   }
   if (shown.changes.length === 0) {
@@ -1251,11 +1256,11 @@ async function scopedPush(
     say(`left alone (created on the server since the last pull; pull to get them): ${plan.serverOnly.join(', ')}\n`);
   }
   if (flags.planOnly) {
-    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash });
+    reportPlanOnly(flags, shown, problems, live, { target, mode: 'scoped', planHash: hash, hint });
     return undefined;
   }
   assertExpectedPlan(flags.expectPlan, hash, 'push');
-  if (problems.length > 0) fail(problems.join('\n'), undefined, problemsHint({ conflicts: shown.conflicts, changes: shown.changes }, flags));
+  if (problems.length > 0) fail(problems.join('\n'), undefined, hint);
   const result: PushResult = {
     mode: 'scoped', planHash: hash, pushed: 0, changes: [], backup: null,
     deploy: flags.deploy ? { deployed: [], notDeployed: notRedeployedPlan, failed: [] } : null,
@@ -1427,7 +1432,9 @@ async function wholeServerPush(
   const remote = await client.getServerConfiguration();
   const known = await readKnown(root);
   const plan = planPush(local, remote, {}, known, { wholeReplace: true });
-  const problems = [...await bindingProblems(root, live.serverId), ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
+  const binding = await bindingProblems(root, live.serverId);
+  const problems = [...binding, ...wholeServerProblems(plan, flags), ...await xmlProblems(root, local), ...live.pause?.problems ?? []];
+  const hint = binding.length ? BINDING_HINT : problemsHint(plan, flags);
   const hash = planHash(await planHashKey(), {
     v: 1,
     command: 'push',
@@ -1443,7 +1450,7 @@ async function wholeServerPush(
     resources: wholeServerResources(local, remote),
   });
   if (flags.planOnly && flags.json) {
-    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash });
+    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash, hint });
     return undefined;
   }
   const s = summarize(local);
@@ -1466,11 +1473,11 @@ async function wholeServerPush(
   if (replaced.length > 0) say(`also replaced: ${replaced.join(', ')}\n`);
   if (keptMap) say('configuration map differs but is kept (--overwrite-config-map replaces it)\n');
   if (flags.planOnly) {
-    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash });
+    reportPlanOnly(flags, plan, problems, live, { target, mode: 'whole-server', planHash: hash, hint });
     return undefined;
   }
   assertExpectedPlan(flags.expectPlan, hash, 'push');
-  if (problems.length > 0) fail(problems.join('\n'), undefined, problemsHint(plan, flags));
+  if (problems.length > 0) fail(problems.join('\n'), undefined, hint);
   if (!flags.yes && !(await confirm('Continue?'))) {
     process.stdout.write('aborted.\n');
     return undefined;
@@ -1598,12 +1605,13 @@ async function changeChannelState(action: StateAction, dir: string, names: strin
     printStateRows(action, plan.rows);
     if (flags.planOnly) {
       for (const p of [...binding, ...busy]) process.stdout.write(`would stop: ${p}\n`);
+      if (binding.length) process.stdout.write(`hint: ${BINDING_HINT}\n`);
       process.stdout.write(`plan hash: ${hash} (pass it as --expect-plan to apply exactly this plan)\n`);
       process.stdout.write('plan only: nothing was changed\n');
       return;
     }
     assertExpectedPlan(flags.expectPlan, hash, review);
-    if (binding.length) fail(binding.join('\n'));
+    if (binding.length) fail(binding.join('\n'), undefined, BINDING_HINT);
     if (busy.length) fail(busy.join('\n'), 'channel-busy');
     const changes = plan.rows.filter(r => r.change);
     const report = (applied: Applied, undo: string[]) => {
@@ -1873,7 +1881,7 @@ addJsonFlag(addEnvFlag(addConnectionFlags(
       if (plan.notPushed.length) process.stdout.write(`not pushed by scoped push: ${plan.notPushed.join(', ')}\n`);
     }
     if (flags.planOnly) {
-      reportPlanOnly(flags, plan, planProblems(plan, {}), { conn, serverId, envFile }, { target, mode: 'adopt' });
+      reportPlanOnly(flags, plan, planProblems(plan, {}), { conn, serverId, envFile }, { target, mode: 'adopt', hint: problemsHint(plan, {}) });
       return;
     }
     if (!flags.yes && !(await confirm('Accept this baseline?'))) {
