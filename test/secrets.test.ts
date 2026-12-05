@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { placeholderNames, placeholderUse, redactKnownSecrets, render, templatize } from '../src/secrets/index.js';
 import { ensureEnvIgnored, formatValue, readEnvFile, updateEnvFile } from '../src/secrets/envfile.js';
+import { withSortedSets } from '../src/unordered.js';
 import { XmlConfigAdapter } from '../src/xml/index.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 
@@ -69,6 +70,17 @@ describe('templatize', () => {
     const values = ((config['configurationMap'] as Obj)['entry'] as Obj[]).map((e) => (e['com.mirth.connect.util.ConfigurationProperty'] as Obj)['value']);
     expect(values).toEqual(['{{env:CONFIG_MAP__PORTAL_API_KEY}}', '{{env:CONFIG_MAP__DIAGNOSTIC_CODES}}']);
     expect(envUpdates).toEqual({});
+  });
+
+  // Mirth lists a plugin's java.util.Properties in another order after a restart.
+  it('keeps a placeholder in a plugin property on that property when the list is reordered', () => {
+    const pruner = (...properties: Obj[]): CanonicalConfig => ({ pluginProperties: { entry: { string: 'Data Pruner', properties: { property: properties } } } });
+    const options = '<options><password>pruner-secret</password></options>';
+    const tree = pruner({ '@name': 'enabled', $: 'true' }, { '@name': 'archiverOptions', $: options.replace('pruner-secret', '{{env:PRUNER_KEY}}') });
+    const { config, notes } = templatize(pruner({ '@name': 'archiverOptions', $: options }, { '@name': 'enabled', $: 'true' }), tree, { PRUNER_KEY: 'pruner-secret' });
+    const properties = ((((config['pluginProperties'] as Obj)['entry'] as Obj)['properties'] as Obj)['property']) as Obj[];
+    expect(properties).toEqual([{ '@name': 'archiverOptions', $: '<options><password>{{env:PRUNER_KEY}}</password></options>' }, { '@name': 'enabled', $: 'true' }]);
+    expect(notes).toEqual([]);
   });
 
   it('leaves empty credentials, non-secret fields and non-string values alone', () => {
@@ -285,7 +297,7 @@ describe('CLI: explode/implode keep secrets in .env', () => {
     const imploded = cli('implode', tree, out);
     expect(imploded.status, imploded.stderr).toBe(0);
     const adapter = new XmlConfigAdapter();
-    expect(adapter.parse(await readFile(out, 'utf8'))).toEqual(adapter.parse(await readFile(fixture, 'utf8')));
+    expect(adapter.parse(await readFile(out, 'utf8'))).toEqual(withSortedSets(adapter.parse(await readFile(fixture, 'utf8'))));
   });
 
   it('refuses to implode when the env file is missing', async () => {

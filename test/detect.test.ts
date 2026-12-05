@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findEchoes, formatEchoes, scanSecrets, type SecretKind } from '../src/secrets/detect.js';
 import { backupEnvFile, ENV_BACKUPS_KEPT, formatValue, parseEnv, readEnvFile, updateEnvFile } from '../src/secrets/envfile.js';
 import { render, templatize } from '../src/secrets/index.js';
+import { withSortedSets } from '../src/unordered.js';
 import { XmlConfigAdapter } from '../src/xml/index.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 
@@ -280,7 +281,7 @@ describe('CLI: explode with secrets inside values', () => {
     const out = path.join(dir, 'out.xml');
     expect(cli('implode', tree, out).status).toBe(0);
     const adapter = new XmlConfigAdapter();
-    expect(adapter.parse(await readFile(out, 'utf8'))).toEqual(adapter.parse(await readFile(backupXml, 'utf8')));
+    expect(adapter.parse(await readFile(out, 'utf8'))).toEqual(withSortedSets(adapter.parse(await readFile(backupXml, 'utf8'))));
   });
 
   it('accepts a false positive listed in channelvault.allow.json', async () => {

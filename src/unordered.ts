@@ -17,7 +17,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /** Code-unit order: written to files, so it must not depend on the locale or ICU version. */
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** `template` with `contextSet.delegate.contextType` (a Set<ContextType>) sorted by name. */
+/** Mirth holds `contextSet.delegate.contextType` in a Set<ContextType>. */
 export function withSortedContexts<T extends Record<string, unknown>>(template: T): T {
   const set = template['contextSet'];
   const delegate = isObj(set) ? set['delegate'] : undefined;
@@ -34,7 +34,6 @@ const propertyName = (p: Json): string => {
   return typeof name === 'string' ? name : '';
 };
 
-/** A plugin's entry in `pluginProperties` (a Map<String, Properties>) with its properties sorted by name. */
 function withSortedProperties(entry: Obj): Obj {
   const properties = entry['properties'];
   const items = isObj(properties) ? properties['property'] : undefined;
@@ -42,11 +41,7 @@ function withSortedProperties(entry: Obj): Obj {
   return { ...entry, properties: { ...properties, property: [...items].sort((a, b) => byText(propertyName(a), propertyName(b))) } };
 }
 
-/**
- * `config` with every listed unordered field sorted: each code template's
- * context types, and the Data Pruner's plugin properties (a
- * java.util.Properties, which is a Hashtable).
- */
+/** `pluginProperties` is a Map<String, java.util.Properties>, and Properties is a Hashtable. */
 export function withSortedSets(config: CanonicalConfig): CanonicalConfig {
   const out: CanonicalConfig = { ...config };
   const libraries = config['codeTemplateLibraries'];

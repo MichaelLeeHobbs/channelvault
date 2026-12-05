@@ -41,7 +41,7 @@ describe('withSortedSets', () => {
     const a = withSortedSets(config(CONTEXTS, PRUNER));
     const b = withSortedSets(config([...CONTEXTS].reverse(), [...PRUNER].reverse()));
     expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-    expect(contextsOf((templatesIn(a, 0) as Obj[])[0])).toEqual(SORTED);
+    expect(contextsOf((templatesIn(a, 0) as Obj[])[0]!)).toEqual(SORTED);
     expect(contextsOf(templatesIn(a, 1))).toEqual(SORTED);
     expect(propertyNames(a, 0)).toEqual(['archiveEnabled', 'archiverOptions', 'enabled', 'includeAttachments']);
   });
@@ -69,7 +69,7 @@ describe('withSortedSets', () => {
       pluginProperties: { entry: [{ string: ['Data Pruner'], properties: { property: PRUNER.map((name) => ({ '#text': name, '@_name': name })) } }] },
     };
     const out = withSortedSets(xmlShaped);
-    expect(contextsOf((templatesIn(out, 0) as Obj[])[0])).toEqual(SORTED);
+    expect(contextsOf((templatesIn(out, 0) as Obj[])[0]!)).toEqual(SORTED);
     expect(propertyNames(out, 0)).toEqual(['archiveEnabled', 'archiverOptions', 'enabled', 'includeAttachments']);
   });
 
