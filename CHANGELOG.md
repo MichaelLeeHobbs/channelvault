@@ -4,6 +4,10 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ## [Unreleased]
 
+## [0.3.0-rc.14] — 2026-12-05
+
+Release candidate, published under the npm `next` tag.
+
 ### Fixed
 
 - **Reason codes and wording that MCP callers can act on** ([#65](https://github.com/MichaelLeeHobbs/channelvault/issues/65)).
@@ -247,6 +251,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[0.3.0-rc.14]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.14
 [0.3.0-rc.13]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.13
 [0.3.0-rc.12]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.12
 [0.3.0-rc.11]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.11
