@@ -164,11 +164,16 @@ export const ACK_WITHHELD = '[receiver acknowledgment withheld; a person can sho
 
 // Mirth's HL7 v2 response validator writes this line first, then the receiver's
 // MSA-3 or ERR text, then the ACK itself. The parenthesis names the ACK code.
-const NACK_SUMMARY = /^NACK sent from receiver\.(?: \([A-Za-z ]{1,20}\))?$/;
+const NACK_SUMMARY = /^NACK sent from receiver\. \((?:Error|Rejected)\)$/;
+const NACK_ANYWHERE = /NACK sent from receiver/i;
 // A segment is a three-character id and the field separator (MSH-1, usually
-// "|"); receivers often join segments with "\r". MSH-2 is four encoding characters.
-const SEGMENT_START = /(?:^|[\r\n])[^\S\r\n]*[A-Z][A-Z0-9]{2}\|/;
-const MSH_ANYWHERE = /MSH([^A-Za-z0-9\s])[^A-Za-z0-9\s]{3,4}\1/;
+// "|"). Receivers join segments with "\r", and JSON-escaped text carries it as
+// a literal backslash-r. MSH-2 is four encoding characters (five from v2.7),
+// doubled backslashes once escaped.
+const SEGMENT_START = /(?:^|[\r\n\u2028\u2029\f\v\0]|\\[rn])[^\S\r\n]*[A-Z][A-Z0-9]{2}\|/;
+const MSH_ANYWHERE = /MSH([^A-Za-z0-9\s])[^A-Za-z0-9\s]{4,8}\1/;
+// HL7 v2 as XML (<MSH>, <MSA.3>), raw or XML-escaped.
+const HL7_XML = /(?:<|&lt;)\/?(?:MSH|MSA|ERR)(?:\.|>|&gt;)/;
 
 /**
  * Text holding a receiver's acknowledgment becomes Mirth's summary line (only
@@ -176,8 +181,7 @@ const MSH_ANYWHERE = /MSH([^A-Za-z0-9\s])[^A-Za-z0-9\s]{3,4}\1/;
  * other line goes, since what a receiver writes there is up to the receiver.
  */
 export function withholdAck(text: string): { text: string; withheld: boolean } {
-  const isNack = /^\s*NACK sent from receiver/.test(text);
-  if (!isNack && !SEGMENT_START.test(text) && !MSH_ANYWHERE.test(text)) return { text, withheld: false };
+  if (![NACK_ANYWHERE, SEGMENT_START, MSH_ANYWHERE, HL7_XML].some(re => re.test(text))) return { text, withheld: false };
   const [first = '', ...rest] = text.trim().split(/\r\n|\r|\n/);
   const summary = NACK_SUMMARY.test(first.trim()) ? first.trim() : null;
   if (summary !== null && rest.join('').trim() === '') return { text, withheld: false };

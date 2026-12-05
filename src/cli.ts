@@ -2202,7 +2202,6 @@ interface LogSession {
   /** For `--json`: who answered and how the connection was chosen. */
   header: Record<string, unknown>;
   redact: <T>(value: T) => T;
-  /** The profile's `logAck`: keep a receiver's acknowledgment in error text. */
   showAck: boolean;
 }
 

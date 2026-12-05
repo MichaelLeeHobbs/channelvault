@@ -114,14 +114,25 @@ describe("a receiver's acknowledgment in error text", () => {
     expect(withholdAck('NACK sent from receiver. (Error)')).toEqual({ text: 'NACK sent from receiver. (Error)', withheld: false });
   });
 
-  it('finds MSH with another field separator, even mid-line', () => {
-    expect(withholdAck(`Error: MSH#^~\\&#RECV#FAC\rPID#1##${FREE_TEXT}`)).toEqual({ text: ACK_WITHHELD, withheld: true });
+  it.each([
+    ['MSH with another field separator, mid-line', `Error: MSH#^~\\&#RECV#FAC\rPID#1##${FREE_TEXT}`],
+    ['a JSON-escaped ACK', `Error sending: {"ack":"MSH|^~\\\\&|RECV|FAC|SEND|FAC|2026||ACK|1|P|2.3\\rMSA|AE|1|${FREE_TEXT}"}`],
+    ['an MSH with the v2.7 truncation character, on one line', `Can't parse message beginning MSH|^~\\&#|RECV|FAC|SEND|FAC|2026|${FREE_TEXT}`],
+    ['HL7 v2 as XML', `Response: <ACK><MSA><MSA.3>${FREE_TEXT}</MSA.3></MSA></ACK>`],
+    ['XML-escaped HL7 v2 as XML', `Response: &lt;MSA.3&gt;${FREE_TEXT}&lt;/MSA.3&gt;`],
+    ['a NACK summary wrapped in an exception', `ResponseValidationException: NACK sent from receiver. (Error)\n${FREE_TEXT}`],
+    ['a lower-case NACK summary', `nack sent from receiver. (error)\n${FREE_TEXT}`],
+    ['a summary whose parenthesis is not an ACK code', `NACK sent from receiver. (${FREE_TEXT})`],
+    ['a segment after a form feed', `Response:\fMSA|AE|1|${FREE_TEXT}`],
+  ])('withholds all of %s', (_, text) => {
+    expect(withholdAck(text)).toEqual({ text: ACK_WITHHELD, withheld: true });
   });
 
   it.each([
     ["a JavaScript exception", "TypeError: Cannot read property 'length' of undefined (Transformer#3)\n    at Line 12"],
     ['a connection error', 'java.net.ConnectException: Connection refused (Connection refused)\n\tat java.base/sun.nio.ch.Net.connect0(Native Method)'],
     ['a script error that names a segment field', "Error evaluating filter: msg['PID']['PID.5'] is undefined"],
+    ['a script error quoting source that reads MSH', "LINE NUMBER: 100\nvar type = msg['MSH']['MSH.9']['MSH.9.1'].toString();"],
   ])('leaves %s as it is', (_, text) => {
     expect(withholdAck(text)).toEqual({ text, withheld: false });
     expect(erroredMessagesOf(messagesWith({ processing: text }))[0]!.connectors[0]).toMatchObject({ processing: text, withheld: [] });
