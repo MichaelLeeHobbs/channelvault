@@ -2202,6 +2202,8 @@ interface LogSession {
   /** For `--json`: who answered and how the connection was chosen. */
   header: Record<string, unknown>;
   redact: <T>(value: T) => T;
+  /** The profile's `logAck`: keep a receiver's acknowledgment in error text. */
+  showAck: boolean;
 }
 
 /**
@@ -2235,6 +2237,7 @@ async function withLogSession(dir: string | undefined, flags: LogFlags, fn: (ses
       serverId,
       header: redact({ target: targetOf(conn), serverId, connection: connectionJson(conn, serverId, envFile) }),
       redact,
+      showAck: conn.logAck === true,
     });
   }, { quiet: true });
 }
@@ -2373,7 +2376,7 @@ async function logsEvents(dir: string | undefined, flags: LogFlags): Promise<voi
 async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<void> {
   const limit = parseLimit(flags.limit);
   const since = parseSince(flags.since ?? DEFAULT_ERRORS_SINCE);
-  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+  await withLogSession(dir, flags, async ({ client, header, redact, showAck }) => {
     const idsAndNames = await client.getChannelIdsAndNames();
     const selected = flags.channel?.length
       ? await channelsOnServer(client, flags.channel, idsAndNames)
@@ -2390,7 +2393,7 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
       // so read small pages and keep only the error text of each.
       const want = Math.min(left, c.errored);
       for (let offset = 0; messages.length < want;) {
-        const page = await client.getErroredMessages(c.id, Math.min(ERRORS_PAGE, want - messages.length), since, offset);
+        const page = await client.getErroredMessages(c.id, Math.min(ERRORS_PAGE, want - messages.length), since, offset, { showAck });
         offset += page.length;
         // A message erroring mid-read shifts the pages; skip the repeat.
         const added = page.filter(m => !seen.has(m.messageId));
@@ -2404,7 +2407,7 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
       channels.push(redact({ id: c.id, name: c.name, errored: c.errored, messages }));
     }
     if (flags.json) {
-      writeJson({ kind: 'errors', ...header, since: since.toISOString(), checked: selected.length, neverDeployed, channels });
+      writeJson({ kind: 'errors', ...header, since: since.toISOString(), logAck: showAck, checked: selected.length, neverDeployed, channels });
       return;
     }
     const sinceText = flags.since ?? DEFAULT_ERRORS_SINCE;
@@ -2818,6 +2821,7 @@ addJsonFlag(profileCommand.command('list').description('List the saved profiles 
     tlsFingerprint: p.tlsFingerprint ?? null,
     insecure: p.insecure === true,
     dotenv: p.dotenv ?? null,
+    logAck: p.logAck === true,
     passwordConfigured: Object.prototype.hasOwnProperty.call(credentials, name),
   }));
   if (flags.json) {
@@ -2831,7 +2835,7 @@ addJsonFlag(profileCommand.command('list').description('List the saved profiles 
   for (const r of rows) {
     const tls = r.tlsFingerprint ? `pinned ${formatFingerprint(r.tlsFingerprint).slice(0, 11)}…` : r.insecure ? 'certificate not checked' : r.url.startsWith('https') ? 'CA-verified' : 'plain http';
     process.stdout.write(`${r.name}  ${r.url} as ${r.user}  installation ${r.serverId ?? '(not recorded)'}  ${tls}` +
-      `${r.dotenv ? `  env file ${r.dotenv}` : ''}${r.passwordConfigured ? '' : '  (no password: run profile set-password)'}\n`);
+      `${r.dotenv ? `  env file ${r.dotenv}` : ''}${r.logAck ? '  logs show acknowledgments' : ''}${r.passwordConfigured ? '' : '  (no password: run profile set-password)'}\n`);
   }
 });
 
@@ -2903,26 +2907,34 @@ profileCommand.command('set-password')
   });
 
 profileCommand.command('set')
-  .description("Change a profile's env file, user or port at a terminal; never its installation or certificate pin")
+  .description("Change a profile's env file, user, port or log-ack setting at a terminal; never its installation or certificate pin")
   .argument('<name>', 'profile name')
   .option('--dotenv <path>', "env file for this server's trees, used when a tree has no .env of its own")
   .option('--user <user>', "username; asks for that user's password and logs in before saving")
   .option('--port <port>', 'Mirth server port; logs in before saving, so it must reach the same installation and certificate')
-  .action(async (name: string, flags: { dotenv?: string; user?: string; port?: string }) => {
+  .option('--log-ack', "logs errors (and the MCP logs_errors tool) show a receiver's whole acknowledgment, which can hold patient data")
+  .option('--no-log-ack', "withhold a receiver's acknowledgment from error text again (the default)")
+  .action(async (name: string, flags: { dotenv?: string; user?: string; port?: string; logAck?: boolean }) => {
     needTerminal('profile set');
     const profiles = await loadProfiles();
     const profile = existingProfile(profiles, name);
-    if (flags.dotenv === undefined && flags.user === undefined && flags.port === undefined) {
-      fail('nothing to change: pass --dotenv, --user or --port', 'profile-invalid');
+    if (flags.dotenv === undefined && flags.user === undefined && flags.port === undefined && flags.logAck === undefined) {
+      fail('nothing to change: pass --dotenv, --user, --port, --log-ack or --no-log-ack', 'profile-invalid');
     }
     const updated: Profile = { ...profile };
     if (flags.dotenv !== undefined) updated.dotenv = path.resolve(flags.dotenv);
     if (flags.user !== undefined) updated.user = flags.user;
     if (flags.port !== undefined) updated.port = Number(flags.port);
+    if (flags.logAck === true) updated.logAck = true;
+    if (flags.logAck === false) delete updated.logAck;
     assertProfileValid(profiles, name, updated);
-    const changes = (['dotenv', 'user', 'port'] as const)
-      .filter(field => updated[field] !== profile[field])
-      .map(field => `${field} ${profile[field] ?? '(none)'} -> ${updated[field]}`);
+    const onOff = (value: boolean | undefined) => (value ? 'on' : 'off');
+    const changes = [
+      ...(['dotenv', 'user', 'port'] as const)
+        .filter(field => updated[field] !== profile[field])
+        .map(field => `${field} ${profile[field] ?? '(none)'} -> ${updated[field]}`),
+      ...(onOff(updated.logAck) !== onOff(profile.logAck) ? [`logAck ${onOff(profile.logAck)} -> ${onOff(updated.logAck)}`] : []),
+    ];
     if (changes.length === 0) {
       process.stdout.write(`profile ${name} already has those settings\n`);
       return;
@@ -2955,7 +2967,8 @@ profileCommand.command('set')
       }
     }
     process.stdout.write(`updated profile ${name}: ${changes.join(', ')}\n` +
-      (flags.dotenv !== undefined ? `values already in another env file are not moved; move them to ${updated.dotenv} yourself\n` : ''));
+      (flags.dotenv !== undefined ? `values already in another env file are not moved; move them to ${updated.dotenv} yourself\n` : '') +
+      (updated.logAck && !profile.logAck ? 'logs errors now shows receivers\' acknowledgments, which can hold patient data, to you and to any agent using this profile\n' : ''));
   });
 
 profileCommand.command('remove')
