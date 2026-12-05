@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ACK_WITHHELD } from '../src/client/logs.js';
+import { ACK_WITHHELD, RESPONSE_DATA_WITHHELD } from '../src/client/logs.js';
 import type { CanonicalConfig } from '../src/types.js';
 import { startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
 import { runCli, startCli } from './helpers/cli.js';
@@ -382,6 +382,20 @@ describe('logs errors', () => {
         expect(widened.stdout).not.toContain('ACC-RECEIVER-TEXT');
       }
     });
+  });
+
+  it("as text, shows a JavaScript Writer's status message, and that its response data was withheld", async () => {
+    const response = (message: string, statusMessage: string) => ({ content: `<response><status>ERROR</status><message>${message}</message><error></error><statusMessage>${statusMessage}</statusMessage></response>` });
+    const entry = [
+      { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'To Script', status: 'ERROR', response: response('ACC-REASON-ONE', '') } },
+      { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'To Other', status: 'ERROR', response: response('ACC-DATA-TWO', 'lookup failed') } },
+    ];
+    handlers.unshift(r => (r.path === '/api/channels/c1/messages' ? { status: 200, body: { list: { message: { messageId: 5, connectorMessages: { entry } } } } } : undefined));
+    const r = await run('logs', 'errors', '--channel', 'ADT Router');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`To Script [response data]:\n      ${RESPONSE_DATA_WITHHELD}`);
+    expect(r.stdout).toContain('To Other [status message]:\n      lookup failed');
+    expect(r.stdout).not.toMatch(/ACC-REASON-ONE|ACC-DATA-TWO/);
   });
 
   it('as text, names the channel, the count and each connector\'s error', async () => {

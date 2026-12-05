@@ -144,7 +144,10 @@ export function formatChannelErrors(channel: ChannelErrors): string {
   for (const m of channel.messages) {
     lines.push(`  message ${m.messageId}${m.receivedDate ? ` (${m.receivedDate})` : ''}`);
     for (const c of m.connectors) {
-      const errors = ([['processing', c.processing], ['postprocessor', c.postProcessor], ['response', c.response]] as const).filter(([, text]) => text);
+      const errors = ([
+        ['processing', c.processing], ['postprocessor', c.postProcessor], ['response', c.response],
+        ['status message', c.statusMessage], ['response data', c.responseData],
+      ] as const).filter(([, text]) => text);
       if (errors.length === 0) lines.push(`    ${c.name} (${c.status}): no error text stored`);
       for (const [kind, text] of errors) lines.push(`    ${c.name} [${kind}]:\n${indent(text!, '      ')}`);
     }

@@ -4,6 +4,10 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- **`logs errors` shows why a JavaScript Writer failed a message** ([#66](https://github.com/MichaelLeeHobbs/channelvault/issues/66)). A JavaScript Writer that returns `new Response(ERROR, …)` doesn't throw, so its processing, postprocessor and response error text are all empty, and `logs errors` (and the MCP `logs_errors` tool) showed `status: ERROR` with no reason. Mirth keeps the destination's response as one serialized object holding the status, the response data, the error and the status message (`connectorMessage.response.content`, seen on 4.5.2). Each connector now has `statusMessage`, the response's status message, which is where `new Response(ERROR, data, 'reason')` keeps `reason` and where Mirth puts a one-line summary of a thrown error; it is null when there is none, and HL7 in it is withheld as error text is. The two-argument `new Response(ERROR, 'reason')` keeps `reason` as the response data instead, which is message content (an HTTP Sender's error body, say). So for a connector that errored with no other text, `responseData` is `[response data withheld, since it can hold message content; a person can show it with: channelvault profile set <profile> --log-ack]` and `withheld` holds `responseData`; a profile with `logAck` shows the response data itself. The rest of the response is never read. A destination that throws is unchanged apart from the new `statusMessage`.
+
 ## [0.3.0-rc.13] — 2026-12-04
 
 Release candidate, published under the npm `next` tag.
