@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { ACK_WITHHELD, connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf, withholdAck } from '../src/client/logs.js';
+import { ACK_WITHHELD, connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, RESPONSE_DATA_WITHHELD, serverLogItemsOf, withholdAck } from '../src/client/logs.js';
 import { mirthDate } from '../src/client/index.js';
 import { atLeast, eventLevels, mapLimit, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
 import { redactServerText, scrub, serverTextSecrets } from '../src/secrets/scrub.js';
@@ -141,6 +141,94 @@ describe("a receiver's acknowledgment in error text", () => {
   it('keeps the whole text when the profile opts in', () => {
     const [connector] = erroredMessagesOf(messagesWith({ processing: nack('\r'), response: MSA }), { showAck: true })[0]!.connectors;
     expect(connector).toMatchObject({ processing: nack('\r'), response: MSA, withheld: [] });
+  });
+});
+
+describe("a destination's response (captured from JavaScript Writers on 4.5.2)", () => {
+  type Cm = Record<string, unknown> & { metaDataId: number };
+  const captured = () => fixture('messages.jsresponse.4.5.2.json') as { list: { message: { connectorMessages: { entry: Array<{ connectorMessage: Cm }> } } } };
+  const byId = (json: unknown, showAck = false) => new Map(erroredMessagesOf(json, { showAck })[0]!.connectors.map(c => [c.metaDataId, c]));
+  const responseXml = (message: string, statusMessage = '') =>
+    `<response>\n  <status>ERROR</status>\n  <message>${message}</message>\n  <error></error>\n  <statusMessage>${statusMessage}</statusMessage>\n</response>`;
+  const withResponse = (content: string, extra: Record<string, unknown> = {}) => ({ list: { message: { messageId: 1, connectorMessages: { entry: { int: 1, connectorMessage: {
+    metaDataId: 1, connectorName: 'To API', status: 'ERROR', response: { contentType: 'RESPONSE', content }, ...extra,
+  } } } } } });
+
+  it("shows the status message of new Response(ERROR, data, 'reason'), and never its response data", () => {
+    const c = byId(captured()).get(2)!;
+    expect(c).toMatchObject({ status: 'ERROR', statusMessage: 'status two', responseData: null, processing: null, withheld: [] });
+    expect(JSON.stringify(c)).not.toContain('data two');
+  });
+
+  it("withholds the reason of new Response(ERROR, 'reason'), which Mirth keeps as response data, unless the profile opts in", () => {
+    const withheld = byId(captured()).get(1)!;
+    expect(withheld).toMatchObject({ statusMessage: null, responseData: RESPONSE_DATA_WITHHELD, withheld: ['responseData'] });
+    expect(JSON.stringify(withheld)).not.toContain('reason one');
+    expect(byId(captured(), true).get(1)).toMatchObject({ statusMessage: null, responseData: 'reason one', withheld: [] });
+  });
+
+  it('withholds a status message holding HL7 by default, and shows it when the profile opts in', () => {
+    const hl7 = 'MSH|^~\\&|RCV|FAC|||20261205||ACK|1|P|2.5\rMSA|AE|1|PATIENT DOE JANE';
+    const withheld = byId(captured()).get(4)!;
+    expect(withheld).toMatchObject({ statusMessage: ACK_WITHHELD, responseData: null, withheld: ['statusMessage'] });
+    expect(JSON.stringify(withheld)).not.toMatch(/DOE|MSA|data four/);
+    expect(byId(captured(), true).get(4)).toMatchObject({ statusMessage: hl7, responseData: null, withheld: [] });
+  });
+
+  it('never shows response data holding HL7 when there is a status message, even with the profile opted in', () => {
+    for (const showAck of [false, true]) {
+      const c = byId(captured(), showAck).get(3)!;
+      expect(c).toMatchObject({ statusMessage: 'status three', responseData: null });
+      expect(JSON.stringify(c)).not.toMatch(/DOE|MSA/);
+    }
+  });
+
+  it('leaves a destination that throws as it was, with Mirth\'s one-line summary as its status message', () => {
+    const c = byId(captured()).get(6)!;
+    expect(c.processing).toContain('Error: thrown six');
+    expect(c).toMatchObject({ responseData: null, withheld: [] });
+    expect(c.statusMessage).toMatch(/^Error evaluating JavaScript Writer \[JavaScriptException: Error: thrown six/);
+  });
+
+  it('never copies the message content, the response data or the response error beside the status message', () => {
+    const json = captured();
+    const text = JSON.stringify(erroredMessagesOf(json));
+    expect(text).not.toMatch(/DOE\^JANE|123\^\^\^MRN|data two|data five|<response>|<message>/);
+    expect(byId(json).get(5)).toMatchObject({ processing: 'error five', statusMessage: 'status five', responseData: null });
+  });
+
+  it("never shows an HTTP-style error body by default, only that it was withheld", () => {
+    const body = '{&quot;error&quot;:&quot;patient DOE^JOHN MRN 0042 not found&quot;}';
+    const [c] = erroredMessagesOf(withResponse(responseXml(body)))[0]!.connectors;
+    expect(c).toMatchObject({ statusMessage: null, responseData: RESPONSE_DATA_WITHHELD, withheld: ['responseData'] });
+    expect(JSON.stringify(c)).not.toMatch(/DOE|0042/);
+  });
+
+  it('treats an empty error text as none, so the withheld response data still shows', () => {
+    const [c] = erroredMessagesOf(withResponse(responseXml('BODY-MARKER'), { responseErrorContent: { content: '' } }))[0]!.connectors;
+    expect(c).toMatchObject({ responseData: RESPONSE_DATA_WITHHELD, withheld: ['responseData'] });
+  });
+
+  it('reads no response data from a connector with error text, or one that did not error', () => {
+    expect(erroredMessagesOf(withResponse(responseXml('BODY-MARKER'), { processingErrorContent: { content: 'boom' } }), { showAck: true })[0]!.connectors[0])
+      .toMatchObject({ processing: 'boom', responseData: null });
+    expect(erroredMessagesOf(withResponse(responseXml('BODY-MARKER'), { status: 'SENT', processingErrorContent: { content: 'boom' } }), { showAck: true })[0]!.connectors[0])
+      .toMatchObject({ responseData: null });
+  });
+
+  it.each([
+    ['no response at all', undefined],
+    ['an empty response', responseXml('', '')],
+    ['a blank status message', responseXml('', '   ')],
+    ['content that is not a serialized response', 'PID|1||REAL-CONTENT'],
+    ['malformed XML', '<response><statusMessage>x</response'],
+  ])('gives statusMessage null for %s, and never the raw content', (_, content) => {
+    const json = content === undefined
+      ? { list: { message: { messageId: 1, connectorMessages: { entry: { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'D', status: 'ERROR' } } } } } }
+      : withResponse(content);
+    const [c] = erroredMessagesOf(json, { showAck: true })[0]!.connectors;
+    expect(c).toMatchObject({ statusMessage: null, responseData: null, withheld: [] });
+    expect(JSON.stringify(c)).not.toContain('REAL-CONTENT');
   });
 });
 

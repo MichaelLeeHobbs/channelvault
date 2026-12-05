@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client, InMemoryTransport, type CallToolResult } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ACK_WITHHELD } from '../src/client/logs.js';
+import { ACK_WITHHELD, RESPONSE_DATA_WITHHELD } from '../src/client/logs.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 import { runCli } from './helpers/cli.js';
@@ -233,6 +233,31 @@ describe('boundaries', () => {
     const profiles = { test: { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId, logAck: true } };
     await writeFile(path.join(config, 'profiles.json'), JSON.stringify({ profiles }));
     expect(connector(await call('logs_errors', { profile: 'test' }))).toMatchObject({ processing: nack, withheld: [] });
+  });
+
+  it("carry a JavaScript Writer's status message in logs_errors, and withhold its response data unless the profile shows it", async () => {
+    const response = (message: string, statusMessage: string) => ({ content: `<response><status>ERROR</status><message>${message}</message><error></error><statusMessage>${statusMessage}</statusMessage></response>` });
+    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
+    handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
+    const entry = [
+      { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'D1', status: 'ERROR', response: response('ACC-REASON-ONE', '') } },
+      { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'D2', status: 'ERROR', response: response('ACC-DATA-TWO', 'status two') } },
+    ];
+    handlers.push((r) => (r.path === '/api/channels/c1/messages' ? { status: 200, body: { list: { message: { messageId: 5, connectorMessages: { entry } } } } } : undefined));
+    const connectors = (data: Record<string, unknown>) => (data as { channels: Array<{ messages: Array<{ connectors: Array<Record<string, unknown>> }> }> }).channels[0]!.messages[0]!.connectors;
+
+    const withheld = await call('logs_errors', { profile: 'test' });
+    expect(JSON.stringify(withheld)).not.toMatch(/ACC-REASON-ONE|ACC-DATA-TWO/);
+    expect(connectors(withheld)).toEqual([
+      expect.objectContaining({ statusMessage: null, responseData: RESPONSE_DATA_WITHHELD, withheld: ['responseData'] }),
+      expect.objectContaining({ statusMessage: 'status two', responseData: null, withheld: [] }),
+    ]);
+
+    const profiles = { test: { host: '127.0.0.1', port: mirth.port, user: 'u', https: false, serverId: mirth.serverId, logAck: true } };
+    await writeFile(path.join(config, 'profiles.json'), JSON.stringify({ profiles }));
+    const shown = await call('logs_errors', { profile: 'test' });
+    expect(connectors(shown)[0]).toMatchObject({ statusMessage: null, responseData: 'ACC-REASON-ONE', withheld: [] });
+    expect(JSON.stringify(shown)).not.toContain('ACC-DATA-TWO');
   });
 
   it('refuse a log limit over 1000 with the code the CLI uses, [bad-limit]', async () => {
