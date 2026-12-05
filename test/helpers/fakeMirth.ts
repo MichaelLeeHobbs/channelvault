@@ -12,11 +12,12 @@ import { librariesOf, templatesOf } from '../../src/push/index.js';
 
 const xml = new XmlConfigAdapter();
 
-/** Jackson's `@version` metadata as XML attributes (`@_version`), for the XML form of a JSON-shaped config. */
-function asXmlShape(value: Json): Json {
+/** A JSON-shaped config in the XML adapter's shape: Jackson's `@version` and `$` (element text) as `@_version` and `#text`. */
+export function asXmlShape(value: Json): Json {
   if (Array.isArray(value)) return value.map(asXmlShape);
   if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.startsWith('@') && !k.startsWith('@_') ? `@_${k.slice(1)}` : k, asXmlShape(v)]));
+  const key = (k: string): string => (k === '$' ? '#text' : k.startsWith('@') && !k.startsWith('@_') ? `@_${k.slice(1)}` : k);
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [key(k), asXmlShape(v)]));
 }
 
 /** From-state to to-state for each action. Anything else changes nothing and still answers 204, as Mirth 4.5.2 does. */

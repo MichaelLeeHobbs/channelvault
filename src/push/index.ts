@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 
 import type { CanonicalConfig, Json } from '../types.js';
+import { withSortedContexts, withSortedSets } from '../unordered.js';
 import { sameConfigMap } from './configMap.js';
 
 type Obj = Record<string, Json>;
@@ -74,19 +75,6 @@ function same(a: Json | undefined, b: Json | undefined): boolean {
  */
 export const ASSOCIATIONS = ['channelTags', 'dependentIds', 'dependencyIds'];
 
-/**
- * Mirth holds a code template's context types in a Java set, so two servers
- * list the same contexts in different orders (seen on 4.5.0).
- */
-function withSortedContexts(o: Obj): Obj {
-  const set = o['contextSet'];
-  const delegate = isObj(set) ? set['delegate'] : undefined;
-  const types = isObj(delegate) ? delegate['contextType'] : undefined;
-  if (!isObj(set) || !isObj(delegate) || !Array.isArray(types)) return o;
-  const sorted = [...types].sort((a, b) => String(a).localeCompare(String(b), 'en'));
-  return { ...o, contextSet: { ...set, delegate: { ...delegate, contextType: sorted } } };
-}
-
 /** Drop the fields Mirth changes on every save, so they never count as a change. */
 function stripVolatile(o: Obj): Obj {
   const out: Obj = withSortedContexts({ ...o });
@@ -128,7 +116,6 @@ export function withoutVolatile(c: CanonicalConfig): CanonicalConfig {
     }
     // Null and absent are the same to Mirth (see stripVolatile).
     if (isObj(exportData)) for (const key of ASSOCIATIONS) if (exportData[key] === null) delete exportData[key];
-    if (isObj(o['contextSet'])) o['contextSet'] = withSortedContexts(o)['contextSet']!;
   };
   for (const ch of channelsOf(out)) strip(ch);
   for (const lib of librariesOf(out)) {
@@ -140,7 +127,7 @@ export function withoutVolatile(c: CanonicalConfig): CanonicalConfig {
     // A group lists its channels with their revisions too.
     for (const member of isObj(g['channels']) ? list(g['channels']['channel']) : []) delete member['revision'];
   }
-  return out;
+  return withSortedSets(out);
 }
 
 /** Resources the server holds at a newer revision than `tree` (a pull would update their baseline). */
@@ -600,9 +587,10 @@ export function planPush(
     }
   }
 
+  const [sortedLocal, sortedRemote] = [withSortedSets(local), withSortedSets(remote)];
   const notPushed = everything
     ? [...new Set([...Object.keys(local), ...Object.keys(remote)])]
-        .filter((k) => !HANDLED.has(k) && !k.startsWith('@') && !(k === 'configurationMap' ? sameConfigMap(local, remote) : same(local[k], remote[k])))
+        .filter((k) => !HANDLED.has(k) && !k.startsWith('@') && !(k === 'configurationMap' ? sameConfigMap(local, remote) : same(sortedLocal[k], sortedRemote[k])))
         .sort()
     : [];
 

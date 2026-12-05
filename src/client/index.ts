@@ -29,6 +29,7 @@ import { isSecretKey } from '../secrets/index.js';
 import type { StateAction } from '../channelState.js';
 import type { ApiError, CanonicalConfig, ClientConfig, MirthClient } from '../types.js';
 import { liveConfiguration } from './validate.js';
+import { withSortedContexts, withSortedSets } from '../unordered.js';
 import { withDerivedChannelLinks } from './associations.js';
 import { elementsOf, wrapped } from './shape.js';
 import {
@@ -356,7 +357,7 @@ class MirthClientImpl implements MirthClientExt {
     let json: unknown;
     try { json = await response.json(); }
     catch { throw new Error('invalid server configuration response: expected JSON'); }
-    return withDerivedChannelLinks(liveConfiguration(json));
+    return withSortedSets(withDerivedChannelLinks(liveConfiguration(json)));
   }
 
   /**
@@ -419,7 +420,8 @@ class MirthClientImpl implements MirthClientExt {
   }
 
   async getCodeTemplate(id: string): Promise<Record<string, unknown> | null> {
-    return this.getResource(`/codeTemplates/${encodeURIComponent(id)}`);
+    const template = await this.getResource(`/codeTemplates/${encodeURIComponent(id)}`);
+    return template && withSortedContexts(template);
   }
 
   private async getResource(resourcePath: string): Promise<Record<string, unknown> | null> {

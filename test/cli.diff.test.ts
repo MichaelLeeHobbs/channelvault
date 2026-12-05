@@ -9,8 +9,9 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { CanonicalConfig, Json } from '../src/types.js';
+import { XmlConfigAdapter } from '../src/xml/index.js';
 import { runCli } from './helpers/cli.js';
-import { startFakeMirth, type FakeMirth } from './helpers/fakeMirth.js';
+import { asXmlShape, startFakeMirth, type FakeMirth } from './helpers/fakeMirth.js';
 
 type Obj = Record<string, Json>;
 
@@ -133,6 +134,78 @@ describe('diff and push across representations', () => {
     expect(diff.status).toBe(1);
     const files = (JSON.parse(diff.stdout) as { files: Array<{ path: string }> }).files.map((f) => f.path.replace(/\\/g, '/'));
     expect(files).toEqual(['channels/Alpha/channel.json', 'server/configuration.json']);
+  });
+});
+
+// A restart reorders both on 4.5.2: Mirth holds context types in a Set and plugin properties in java.util.Properties.
+describe('a Mirth restart that reorders code template contexts and the data pruner\'s properties', () => {
+  const PRUNER = ['enabled', 'archiverOptions', 'archiveEnabled', 'includeAttachments'];
+  const pruner = (names: string[]): Json => ({ entry: { string: 'Data Pruner', properties: { property: names.map((n) => ({ '@name': n, $: `${n}-value` })) } } });
+  const libraryFile = () => path.join(tree, 'codeTemplates', 'Lib', 'library.json');
+  const configFile = () => path.join(tree, 'server', 'configuration.json');
+  const restart = () => {
+    serverTemplate()['contextSet'] = { delegate: { contextType: [...CONTEXTS].reverse() } };
+    mirth.config['pluginProperties'] = pruner([...PRUNER].reverse());
+  };
+
+  beforeEach(async () => {
+    mirth.config['pluginProperties'] = pruner(PRUNER);
+    expect((await run('pull', tree)).status).toBe(0);
+  });
+
+  it('changes no file on the next pull, and diff is clean', async () => {
+    const before = [await readFile(libraryFile(), 'utf8'), await readFile(configFile(), 'utf8')];
+    restart();
+    const diff = await run('diff', tree, '--json');
+    expect(diff.status, diff.stdout).toBe(0);
+    expect((await run('pull', tree)).status).toBe(0);
+    expect([await readFile(libraryFile(), 'utf8'), await readFile(configFile(), 'utf8')]).toEqual(before);
+  });
+
+  it('still reports a pruner property added or removed', async () => {
+    mirth.config['pluginProperties'] = pruner(PRUNER.slice(1));
+    const diff = await run('diff', tree, '--json');
+    expect(diff.status).toBe(1);
+    expect((JSON.parse(diff.stdout) as { files: Array<{ path: string }> }).files.map((f) => f.path.replace(/\\/g, '/'))).toEqual(['server/configuration.json']);
+  });
+
+  it('lets a push of an edited template pass the "changed during the push" check when the server answers in another order', async () => {
+    restart();
+    // The single read answers in yet another order than the configuration read.
+    mirth.onRequest = (req) => {
+      if (req.method !== 'GET' || req.path !== '/api/codeTemplates/t1') return;
+      const template = structuredClone(serverTemplate());
+      template['contextSet'] = { delegate: { contextType: [CONTEXTS[2]!, CONTEXTS[0]!, CONTEXTS[3]!, CONTEXTS[1]!] } };
+      return { status: 200, body: { codeTemplate: template } };
+    };
+    await writeFile(path.join(tree, 'codeTemplates', 'Lib', 'trim.js'), 'function trim() { return 1; }');
+    const push = await run('push', tree, '--yes', '--backup-dir', path.join(dir, 'backups'));
+    expect(push.status, push.stderr).toBe(0);
+    expect(mirth.writes.some((w) => w.method === 'PUT' && w.path === '/api/codeTemplates/t1')).toBe(true);
+  });
+
+  it('writes them in the same order as an explode of a backup that lists them in another', async () => {
+    restart();
+    const backup = path.join(dir, 'backup.xml');
+    await writeFile(backup, new XmlConfigAdapter().build(asXmlShape(mirth.config) as CanonicalConfig));
+    const exploded = path.join(dir, 'exploded');
+    const result = await runCli(['explode', backup, exploded], env);
+    expect(result.status, result.stderr).toBe(0);
+
+    const read = async (root: string) => {
+      const library = JSON.parse(await readFile(path.join(root, 'codeTemplates', 'Lib', 'library.json'), 'utf8')) as Obj;
+      const config = JSON.parse(await readFile(path.join(root, 'server', 'configuration.json'), 'utf8')) as Obj;
+      const template = ((library['codeTemplates'] as Obj)['codeTemplate'] as Obj[] | Obj);
+      const properties = ((config['pluginProperties'] as { entry: Obj | Obj[] }).entry as Obj | Obj[]);
+      const entry = (Array.isArray(properties) ? properties[0] : properties)!;
+      return {
+        contexts: ((Array.isArray(template) ? template[0] : template)!['contextSet'] as { delegate: Obj }).delegate['contextType'],
+        properties: ((entry['properties'] as Obj)['property'] as Obj[]).map((p) => p['@name'] ?? p['@_name']),
+      };
+    };
+    const pulled = await read(tree);
+    expect(pulled.contexts).toEqual([...CONTEXTS].sort());
+    expect(await read(exploded)).toEqual(pulled);
   });
 });
 
