@@ -109,7 +109,7 @@ It guarantees that what is applied is what was shown. It doesn't prove a person 
 - `--json` prints one document on stdout. Errors still go to stderr, as `error: [code] message`, sometimes followed by `hint: …`.
 - Exit codes: 0 success; 1 failure. `diff`: 0 same, 1 differs, 2 any error. A write that printed its document can still exit 1 when a channel didn't move, a redeploy failed or a paused channel couldn't be resumed: read `deploy.failed`, `failed` and `pause.stillPaused`.
 - A write with `--json` needs `--yes` (`[flag-conflict]` otherwise), which is a person's to pass.
-- An MCP tool error is `{ code, message, hint?, messages? }`, where `code` is the reason code below. A document with a non-zero exit keeps it as `exitCode` (`diff` returns `exitCode: 1` when the tree differs).
+- An MCP tool error is `{ code, message, messages?, fix }`, where `code` is the reason code below and `fix` says what to do, in terms of the tools and their arguments (the tables' "MCP:" text where a code has one). The CLI's `hint:` lines, which name flags, are not passed on. A document with a non-zero exit keeps it as `exitCode` (`diff` returns `exitCode: 1` when the tree differs).
 
 ## Logs and patient data
 
@@ -130,44 +130,45 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `bad-fingerprint` | `--tls-fingerprint` (or `MIRTH_TLS_FINGERPRINT`) is not 64 hex digits. | A person pins certificates; agents pass no TLS options. | person |
 | `bad-interval` | `--interval` is not a whole number of seconds from 2 to 3600. | Pass a value in range. | agent |
 | `bad-limit` | `--limit` is not a whole number from 1 to 1000. | Pass a value in range. | agent |
-| `bad-plan-hash` | `--expect-plan` is not a 64-character plan hash. | Pass the `planHash` that the same command with `--plan-only` printed, unchanged. | agent |
+| `bad-plan-hash` | The plan hash (`--expect-plan`, MCP `planHash`) is not a 64-character plan hash. | Pass the `planHash` that the same command with `--plan-only` printed, unchanged. MCP: Pass the `planHash` that `push_plan` or `channel_plan` returned, unchanged. | agent |
 | `bad-port` | The port is not a number from 1 to 65535. | Agents pass no login options; tell a person if a profile or `MIRTH_PORT` holds it. | person |
 | `bad-since` | `--since` is neither a duration (`30m`, `1h`, `2d`) nor an ISO 8601 date-time in the past. | Pass one of those forms. | agent |
 | `channel-ambiguous` | Several channels on the server have that name. | Name the channel by the id the message lists. | agent |
 | `channel-busy` | A channel is changing state (`STARTING`, `PAUSING`, ...). | Wait, then plan again. | agent |
-| `channel-state-changed` | A channel's state changed while the command waited for confirmation; nothing was changed. | Plan again and have the new plan reviewed. | agent |
+| `channel-state-changed` | A channel's state changed while the command waited for confirmation; nothing was changed. | Plan again and have the new plan reviewed. MCP: Call `channel_plan` again and have the new plan reviewed. | agent |
 | `channel-unknown` | No channel on the server has that exact name or id (names are case-sensitive). | Use the name as the server has it; the message suggests near matches. | agent |
 | `commit-failed` | `git add` or `git commit` failed for `--commit` (often a hook or signing step); the pulled files stay written. | A person reads git's message and resolves it. | person |
 | `config-in-repo` | `CHANNELVAULT_CONFIG_DIR` is inside a git work tree. | A person moves channelvault's folder outside every repository. | person |
 | `config-map-key-unknown` | `--config-map-key` names a key that neither the tree nor the server has. | Check the key's spelling in `server/configuration.json`. | agent |
 | `connection-not-typed` | A real `adopt` needs `--profile` or `--host` typed, since it rebinds the tree. | Adoption is a person's decision. | person |
-| `env-ambiguous` | Both the tree's `.env` and the profile's env file exist, and they differ. | A person chooses one (`--dotenv`) or removes the stale one. | person |
+| `env-ambiguous` | Both the tree's `.env` and the profile's env file exist, and they differ. | A person chooses one (`--dotenv`) or removes the stale one. MCP: A person removes the stale one. | person |
 | `env-busy` | A pull in another checkout is replacing the env file. | Retry when it finishes. | agent |
 | `env-conflict` | A typed `--host` would borrow `MIRTH_*` values exported for a different `MIRTH_HOST`. | Agents pass no login options and set no `MIRTH_*`; tell a person. | person |
 | `env-incomplete` | The env file lacks values for the placeholders the message names. | A person adds the values. Never read, print or write the env file. | person |
 | `env-missing` | There is no env file where the command looked (the message names it). | A person creates it or sets the profile's `dotenv`. | person |
 | `env-not-ignored` | git would commit the env file or `.secrets/`, which hold secret values. | A person adds them to `.gitignore` and removes any committed copy. | person |
-| `env-shadowed` | `MIRTH_HOST` is set, but the tree or the server that answered belongs to a profile. | Pass `--profile <name>` as the message says; if your environment sets `MIRTH_HOST`, tell a person. | agent |
+| `env-shadowed` | `MIRTH_HOST` is set, but the tree or the server that answered belongs to a profile. | Pass `--profile <name>` as the message says; if your environment sets `MIRTH_HOST`, tell a person. MCP: Pass `profile` with the profile the message names; if your environment sets `MIRTH_HOST`, tell a person. | agent |
 | `file-exists` | An `init-*` command would replace a file or section that exists; nothing was written. | A person decides whether to rerun it with `--force`. | person |
 | `file-outside-workspace` | `init-agents --file` names a folder, or a path outside the workspace. | Pass a file name inside the workspace, such as `CLAUDE.md`. | agent |
-| `flag-conflict` | These options can't be combined, or one needs another (the message says which). | Change the options as the message says. | agent |
+| `flag-conflict` | These options can't be combined, or one needs another (the message says which). | Change the options as the message says. MCP: Change the arguments as the message says. | agent |
 | `git-missing` | git could not be run. | A person installs git or puts it on PATH. | person |
 | `git-too-old` | `--commit` needs git 2.25 or later. | A person upgrades git. | person |
 | `installation-mismatch` | The tree belongs to a different Mirth installation than the server that answered. | Stop. A person picks the right server, or rebinds the tree with `adopt`. | person |
 | `log-unavailable` | The server's Server Log or Dashboard Connector Status Monitor extension is missing or disabled. | A person enables it in the Administrator's Extensions view. | person |
-| `no-connection` | No server could be chosen: no matching profile, flags or `MIRTH_*`. | A person adds a profile at a terminal (`profile add`). | person |
+| `no-connection` | No server could be chosen: no matching profile, flags or `MIRTH_*`. | A person adds a profile at a terminal (`profile add`). MCP: Pass `profile` with one of the profiles the message lists; if there are none, a person adds one at a terminal (`profile add`). | person |
 | `no-password` | The profile has no saved password. | A person runs `profile set-password <name>` at a terminal. | person |
 | `no-terminal` | The command asks at a terminal, and there is none. | A person runs it at a terminal. | person |
 | `not-a-repo` | `--commit` was given outside a git work tree, or `git status` failed there. | A person runs `git init` or drops `--commit`. | person |
+| `not-a-tree` | The folder has no `server/configuration.json`. | Check the folder. A pull or explode into a new folder is a person's. MCP: Check `dir`. A pull into a new folder is a person's. | agent |
 | `plan-key-invalid` | The plan-hash key file (`~/.channelvault/plan-hash.key`) is damaged. | A person deletes it; the next plan creates a new one. | person |
-| `plan-stale` | The plan changed since it was hashed (the tree, the server, a revision or the flags); nothing was changed. | Plan again with the same arguments and have the new plan and its `planHash` reviewed. | agent |
-| `profile-ambiguous` | Several profiles name the tree's installation. | Pass `--profile` with one of them; ask a person which if unsure. | agent |
+| `plan-stale` | The plan changed since it was hashed or confirmed (the tree, the server, a revision or the options); nothing was changed. | Plan again with the same arguments and have the new plan and its `planHash` reviewed. MCP: Call `push_plan` (or `channel_plan`) again with the same arguments, have the new plan reviewed, and pass its new `planHash`. | agent |
+| `profile-ambiguous` | Several profiles name the tree's installation. | Pass `--profile` with one of them; ask a person which if unsure. MCP: Pass `profile` with one of them; ask a person which if unsure. | agent |
 | `profile-changed` | Another process changed the profile while this one waited at a prompt; nothing was saved. | A person runs it again. | person |
 | `profile-exists` | `profile add` names a profile that exists. | A person uses `profile set`, `set-password` or `remove`. | person |
 | `profile-invalid` | The profile would be refused (the message lists why). | A person fixes the options. | person |
-| `profile-mismatch` | The named profile is a different installation than the tree's `channelvault.json`. | Use the profile whose `serverId` matches the tree (`profile list --json`). | agent |
+| `profile-mismatch` | The named profile is a different installation than the tree's `channelvault.json`. | Use the profile whose `serverId` matches the tree (`profile list --json`). MCP: Use the profile whose `serverId` matches the tree (`profile_list`). | agent |
 | `profile-not-typed` | A write needs `--profile` typed: one the tree picked is enough only for reading, and `MIRTH_PROFILE` only for a write confirmed at a terminal, not with `--yes`. | Writes are a person's, or go through the MCP write tools with `profile`. | person |
-| `profile-unknown` | No profile has that name. | Check the names with `profile list --json`. | agent |
+| `profile-unknown` | No profile has that name. | Check the names with `profile list --json`. MCP: Check the names with `profile_list`. | agent |
 | `profiles-invalid` | `~/.channelvault/profiles.json` is not valid, or a change would make it invalid. | A person fixes or removes the file. | person |
 | `root-missing` | The folder given to `channelvault mcp` does not exist. | A person fixes the MCP client's configuration. | person |
 | `section-markers` | A file's `channelvault:begin` and `channelvault:end` markers are not each there once, begin first, so the section to replace is unclear. | Fix the markers by hand, then run the command again. | agent |
@@ -190,7 +191,6 @@ The MCP server adds these codes of its own:
 | `dir-outside-root` | `dir` resolves outside the folder the server was started in. | Pass a `dir` inside the root, or ask a person to start the server higher up. | agent |
 | `input-invalid` | The tool's arguments don't match its schema. | Fix the arguments as the message says. | agent |
 | `internal-error` | The server failed unexpectedly. | Report it as a channelvault bug. | person |
-| `not-a-tree` | `dir` has no `server/configuration.json`. | Check `dir`. A pull into a new folder is a person's. | agent |
 | `tree-locked` | Another channelvault command holds the tree's lock. | Retry when it finishes. | agent |
 <!-- mcp-codes:end -->
 

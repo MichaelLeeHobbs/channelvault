@@ -43,6 +43,13 @@ const push = (...args: string[]) => run('push', tree, '--backup-dir', path.join(
 /** stdout as the one JSON document `--json` promises. */
 const json = (stdout: string): Record<string, unknown> => JSON.parse(stdout) as Record<string, unknown>;
 
+it('refuses a folder that is not a tree as [not-a-tree] on stderr, with no document on stdout, as other --json errors are', async () => {
+  const r = await runCli(['status', dir, '--json']);
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain(`error: [not-a-tree] ${dir} is not a channelvault tree`);
+  expect(r.stdout).toBe('');
+});
+
 describe('status --json', () => {
   it('reports the counts and where the tree came from', async () => {
     const r = await runCli(['status', tree, '--json']);
@@ -123,7 +130,7 @@ describe('push --plan-only', () => {
       { kind: 'channel', op: 'update', id: 'c1', label: 'Alpha' },
       { kind: 'channel', op: 'delete', id: 'c2', label: 'Beta' },
     ]);
-    expect(out['wouldStop']).toEqual([expect.stringContaining('pass --allow-deletes')]);
+    expect(out['wouldStop']).toEqual([expect.stringContaining('allow deletes, or narrow the push')]);
 
     const allowed = json((await push('--plan-only', '--json', '--allow-deletes')).stdout);
     expect(allowed['wouldStop']).toEqual([]);

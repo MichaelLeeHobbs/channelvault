@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { reasonGuide } from '../src/agents.js';
-import { MCP_REASONS, REASONS } from '../src/reasons.js';
+import { MCP_REASONS, mcpFix, REASONS, type ToolErrorCode } from '../src/reasons.js';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const GUIDE = fileURLToPath(new URL('../docs/agents.md', import.meta.url));
@@ -64,6 +64,13 @@ describe('reason codes', () => {
 
   it('keeps the CLI and MCP codes apart, so an MCP code can never shadow a CLI one', () => {
     expect(Object.keys(MCP_REASONS).filter(c => Object.hasOwn(REASONS, c))).toEqual([]);
+  });
+
+  it('tells MCP callers what to do in tool terms: no fix they are shown names a CLI flag', () => {
+    // No MCP tool runs init-* or a pull with --commit, which raise these.
+    const cliOnly = new Set(['file-exists', 'not-a-repo']);
+    const codes = [...Object.keys(REASONS), ...Object.keys(MCP_REASONS)] as ToolErrorCode[];
+    expect(codes.filter(c => !cliOnly.has(c) && /--[a-z]/.test(mcpFix(c)))).toEqual([]);
   });
 
   it('docs/agents.md shows the tables as src/reasons.ts defines them (run `pnpm docs:reasons` to update them)', () => {

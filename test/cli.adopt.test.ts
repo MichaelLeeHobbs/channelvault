@@ -36,7 +36,7 @@ it.each([1, 10])('refuses another installation even at equal or lower revision %
   for (const flags of [[], ['--force'], ['--force', '--whole-server']]) {
     const result = await push(...flags);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('--force does not bypass installation binding');
+    expect(result.stderr).toContain('forcing the push does not bypass installation binding');
   }
   const plan = await run('push', tree, '--plan-only', '--json', '--force');
   expect(plan.status, plan.stderr).toBe(0);

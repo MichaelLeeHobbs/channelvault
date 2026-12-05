@@ -63,8 +63,8 @@ export interface SelectionInput {
   explicit?: boolean;
 }
 
-function refuse(message: string, reason: ReasonCode): never {
-  throw new ReasonError(message, reason);
+function refuse(message: string, reason: ReasonCode, hint?: string): never {
+  throw new ReasonError(message, reason, hint);
 }
 
 export function urlOf(conn: Pick<Connection, 'https' | 'host' | 'port'>): string {
@@ -73,7 +73,11 @@ export function urlOf(conn: Pick<Connection, 'https' | 'host' | 'port'>): string
 
 function profileList(profiles: Profiles): string {
   const names = Object.keys(profiles);
-  return names.length ? `profiles: ${names.join(', ')}` : 'no profiles yet; add one at a terminal with `channelvault profile add <name> --host <host> --port <port> --user <user>`';
+  return names.length ? `profiles: ${names.join(', ')}` : 'no profiles saved yet';
+}
+
+function profileHint(profiles: Profiles): string {
+  return Object.keys(profiles).length ? 'use --profile <name>' : 'add a profile at a terminal with `channelvault profile add <name> --host <host> --port <port> --user <user>`, then use --profile <name>';
 }
 
 function sameHost(a: string, b: string): boolean {
@@ -82,7 +86,7 @@ function sameHost(a: string, b: string): boolean {
 
 function fromProfile(name: string, input: SelectionInput, source: ConnectionSource): Connection {
   const profile: Profile | undefined = input.profiles[name];
-  if (!profile) refuse(`no profile named ${name} (${profileList(input.profiles)})`, 'profile-unknown');
+  if (!profile) refuse(`no profile named ${name} (${profileList(input.profiles)})`, 'profile-unknown', profileHint(input.profiles));
   const typed = (['host', 'port', 'user', 'pass', 'tlsFingerprint'] as const).filter(k => input.flags[k] !== undefined).map(k => `--${k === 'tlsFingerprint' ? 'tls-fingerprint' : k}`);
   if (input.flags.insecure) typed.push('--insecure');
   if (input.flags.https === false) typed.push('--no-https');
@@ -123,9 +127,9 @@ function fromFlagsAndEnv(input: SelectionInput, source: 'flags' | 'env'): Connec
     if (foreign && env[envName] !== undefined) {
       refuse(`${envName} belongs to MIRTH_HOST=${env.MIRTH_HOST}, not --host ${flags.host}; type the matching --${field}, or use --profile`, 'env-conflict');
     }
-    refuse(`no ${field} for ${host ?? 'the server'}: use --profile <name> (${profileList(input.profiles)})`, 'no-connection');
+    refuse(`no ${field} for ${host ?? 'the server'} (${profileList(input.profiles)})`, 'no-connection', profileHint(input.profiles));
   }
-  if (!host) refuse(`no server: use --profile <name> (${profileList(input.profiles)})`, 'no-connection');
+  if (!host) refuse(`no server to connect to (${profileList(input.profiles)})`, 'no-connection', profileHint(input.profiles));
   if (portStr === undefined) missing('port', 'MIRTH_PORT');
   if (user === undefined) missing('user', 'MIRTH_USER');
   if (password === undefined) missing('pass', 'MIRTH_PASS');
@@ -133,7 +137,7 @@ function fromFlagsAndEnv(input: SelectionInput, source: 'flags' | 'env'): Connec
   if (!Number.isInteger(port) || port < 1 || port > 65535) refuse(`invalid port: ${portStr}`, 'bad-port');
   const rawPin = flags.tlsFingerprint ?? (foreign ? undefined : env.MIRTH_TLS_FINGERPRINT);
   const tlsFingerprint = rawPin === undefined ? undefined : normalizeFingerprint(rawPin);
-  if (rawPin !== undefined && !tlsFingerprint) refuse('--tls-fingerprint (or MIRTH_TLS_FINGERPRINT) must be a SHA-256 certificate fingerprint: 64 hex digits, colons allowed', 'bad-fingerprint');
+  if (rawPin !== undefined && !tlsFingerprint) refuse('the pinned TLS fingerprint must be a SHA-256 certificate fingerprint: 64 hex digits, colons allowed', 'bad-fingerprint', 'fix --tls-fingerprint or MIRTH_TLS_FINGERPRINT');
   if (tlsFingerprint && flags.insecure) refuse('--insecure turns off the certificate check that --tls-fingerprint (or MIRTH_TLS_FINGERPRINT) pins; drop --insecure', 'flag-conflict');
   if (tlsFingerprint && flags.https === false) refuse('--tls-fingerprint needs https; drop --no-https', 'flag-conflict');
   return {
@@ -178,17 +182,17 @@ export function resolveConnection(given: SelectionInput): Connection {
   } else if (env.MIRTH_HOST) {
     const owner = input.treeServerId ? profilesFor(profiles, input.treeServerId) : [];
     if (owner.length > 0) {
-      refuse(`MIRTH_HOST is set, but this tree belongs to profile ${owner.join(' or ')}; use --profile ${owner[0]}, or unset MIRTH_HOST`, 'env-shadowed');
+      refuse(`MIRTH_HOST is set, but this tree belongs to profile ${owner.join(' or ')}`, 'env-shadowed', `use --profile ${owner[0]}, or unset MIRTH_HOST`);
     }
     // Login flags typed without --host still reach MIRTH_HOST's server, so they get the same guards.
     conn = fromFlagsAndEnv(input, 'env');
   } else if (loginTyped) {
-    refuse(`--port, --user and --pass need --host (or use --profile <name>; ${profileList(profiles)})`, 'no-connection');
+    refuse(`--port, --user and --pass need --host (or use --profile <name>; ${profileList(profiles)})`, 'no-connection', profileHint(profiles));
   } else {
     const owner = input.treeServerId ? profilesFor(profiles, input.treeServerId) : [];
-    if (owner.length > 1) refuse(`profiles ${owner.join(', ')} all name this tree's installation (${input.treeServerId}); pass --profile`, 'profile-ambiguous');
+    if (owner.length > 1) refuse(`profiles ${owner.join(', ')} all name this tree's installation (${input.treeServerId})`, 'profile-ambiguous', 'pass --profile with one of them');
     if (owner.length === 0) {
-      refuse(`no connection: pass --profile <name> (${profileList(profiles)})`, 'no-connection');
+      refuse(`no connection: no profile names this tree's installation (${profileList(profiles)})`, 'no-connection', profileHint(profiles));
     }
     conn = fromProfile(owner[0]!, input, 'tree');
   }

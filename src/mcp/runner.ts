@@ -61,7 +61,9 @@ const lines = (text: string): string[] => text.split(/\r?\n/).filter((l) => l.tr
  * The CLI's JSON document, scrubbed of `secrets`; a document printed with a
  * non-zero exit (a failed redeploy, a channel that didn't move, `diff`'s
  * "differs") keeps its `exitCode`. Without one, the `error: [reason] …` the
- * CLI printed becomes a ToolError with that reason as its code.
+ * CLI printed becomes a ToolError with that reason as its code. The CLI's
+ * `hint:` lines are dropped: they say what to type at the CLI, and the tool
+ * result carries the reason's MCP fix instead.
  */
 export function interpret(run: CliRun, secrets: ReadonlySet<string>): unknown {
   const clean = (text: string) => scrub(text, secrets);
@@ -87,7 +89,6 @@ export function interpret(run: CliRun, secrets: ReadonlySet<string>): unknown {
   const reason = match && isReasonCode(match[1]!) ? { code: match[1], prefix: match[0] } : undefined;
   const before = messages.slice(0, at);
   throw new ToolError(reason?.code ?? 'command-failed', clean(reason ? rawBody.slice(reason.prefix.length) : rawBody), {
-    ...(hintAt < 0 ? {} : { hint: messages.slice(hintAt).join('\n').slice('hint: '.length) }),
     ...(before.length ? { messages: before } : {}),
   });
 }

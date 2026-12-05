@@ -170,6 +170,75 @@ describe('writes', () => {
   });
 });
 
+describe('refusals in MCP terms', () => {
+  type Refusal = { code: string; message: string; fix: string };
+  const refusal = (name: string, args: Record<string, unknown>) => failure(name, args) as Promise<Refusal>;
+
+  it('refuse a folder that is not a tree as [not-a-tree], from the CLI and the in-process tools alike', async () => {
+    await mkdir(path.join(root, 'empty'));
+    expect(await refusal('status', { dir: 'empty' })).toMatchObject({ code: 'not-a-tree', fix: expect.stringContaining('`dir`') });
+    expect(await refusal('tree_channels', { dir: 'empty' })).toMatchObject({ code: 'not-a-tree' });
+  });
+
+  it('refuse a malformed planHash as [bad-plan-hash], the code the CLI uses, and write nothing', async () => {
+    await edit();
+    expect(await refusal('push', { dir: 'tree', profile: 'test', planHash: 'not-a-hash' })).toMatchObject({ code: 'bad-plan-hash' });
+    expect(await refusal('push', { dir: 'tree', profile: 'test', planHash: '' })).toMatchObject({ code: 'bad-plan-hash' });
+    expect(await refusal('channel_state', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'], planHash: 'A'.repeat(64) })).toMatchObject({ code: 'bad-plan-hash' });
+    expect(mirth.writes).toEqual([]);
+  });
+
+  it('tell a caller with a stale plan to call push_plan or channel_plan again and pass planHash, not to use CLI flags', async () => {
+    await edit();
+    const plan = await call('push_plan', { dir: 'tree', profile: 'test' });
+    await writeFile(path.join(tree, 'channels', 'Alpha', 'scripts', 'deploy.js'), '// edited again\nreturn;');
+    const stale = await refusal('push', { dir: 'tree', profile: 'test', planHash: plan['planHash'] });
+    expect(stale.code).toBe('plan-stale');
+    expect(stale.fix).toContain('push_plan');
+    expect(stale.fix).toContain('planHash');
+
+    mirth.deployed.add('c1');
+    const channelPlan = await call('channel_plan', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'] });
+    mirth.states.set('c1', 'PAUSED');
+    const staleState = await refusal('channel_state', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'], planHash: channelPlan['planHash'] });
+    expect(staleState.code).toBe('plan-stale');
+    expect(staleState.fix).toContain('channel_plan');
+    expect(staleState.fix).toContain('planHash');
+    for (const r of [stale, staleState]) expect(JSON.stringify(r)).not.toContain('--expect-plan');
+  });
+
+  it('name no CLI flag in any refusal an MCP caller can reach', async () => {
+    await mkdir(path.join(root, 'empty'));
+    await edit();
+    const stalePlan = await call('push_plan', { dir: 'tree', profile: 'test' });
+    await rm(path.join(tree, 'channels', 'Alpha'), { recursive: true });
+    const deletePlan = await call('push_plan', { dir: 'tree', profile: 'test' });
+    const calls: Array<[string, Record<string, unknown>, string]> = [
+      ['status', { dir: 'empty' }, 'not-a-tree'],
+      ['push', { dir: 'tree', profile: 'test', planHash: 'x' }, 'bad-plan-hash'],
+      ['push', { dir: 'tree', profile: 'test', planHash: stalePlan['planHash'] }, 'plan-stale'],
+      ['push', { dir: 'tree', profile: 'test', planHash: deletePlan['planHash'] }, 'command-failed'],
+      ['push', { dir: 'tree', profile: 'nope', planHash: 'b'.repeat(64) }, 'profile-unknown'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, channels: ['Beta'] }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', overwriteConfigMap: true }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deployNew: true }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', wholeServer: true, deploy: true, pause: ['Beta'] }, 'flag-conflict'],
+      ['push_plan', { dir: 'tree', profile: 'test', configMapKeys: ['NO_SUCH_KEY'] }, 'config-map-key-unknown'],
+      ['channel_plan', { dir: 'tree', profile: 'test', action: 'stop', channels: ['Nope'] }, 'channel-unknown'],
+      ['logs_server', { dir: 'tree', limit: 0 }, 'bad-limit'],
+      ['logs_events', { dir: 'tree', since: 'yesterday' }, 'bad-since'],
+    ];
+    for (const [name, args, code] of calls) {
+      const result = await client.callTool({ name, arguments: args }) as CallToolResult;
+      const text = textOf(result);
+      expect(result.isError, `${name}: ${text}`).toBe(true);
+      expect(dataOf(text)['code'], `${name} ${JSON.stringify(args)}: ${text}`).toBe(code);
+      expect(text, `${name} ${JSON.stringify(args)}`).not.toMatch(/--[a-z]/);
+    }
+    expect(deletePlan['wouldStop'], 'wouldStop is shown to MCP callers too').toEqual([expect.not.stringMatching(/--[a-z]/)]);
+  }, 90_000); // 15 CLI runs, over 1 s each on a Windows runner
+});
+
 describe('boundaries', () => {
   it('refuse a dir outside the folder the server was started in', async () => {
     expect(await failure('status', { dir: '..' })).toMatchObject({ code: 'dir-outside-root' });

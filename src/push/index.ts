@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import type { CanonicalConfig, Json } from '../types.js';
 import { withSortedContexts, withSortedSets } from '../unordered.js';
 import { sameConfigMap } from './configMap.js';
+import { ReasonError } from '../profiles.js';
 
 type Obj = Record<string, Json>;
 
@@ -368,8 +369,10 @@ function assertNoMovesAcrossScope(ll: Obj[], rl: Obj[], inScope: (o: Obj) => boo
   for (const [id, r] of owner(rl)) {
     const l = localOwner.get(id);
     if (l && idOf(l) !== idOf(r) && inScope(l) !== inScope(r)) {
-      throw new Error(
-        `code template "${nameOf(templatesOf(l).find((t) => idOf(t) === id)!)}" moved from "${nameOf(r)}" to "${nameOf(l)}"; include both with --library`,
+      throw new ReasonError(
+        `code template "${nameOf(templatesOf(l).find((t) => idOf(t) === id)!)}" moved from "${nameOf(r)}" to "${nameOf(l)}"; include both libraries`,
+        undefined,
+        'name both with --library',
       );
     }
   }

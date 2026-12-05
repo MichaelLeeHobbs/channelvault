@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { writePrivate } from '../backup/index.js';
 import { readJson } from '../json.js';
 import { canonical, present, samePath } from '../paths.js';
+import { ReasonError } from '../profiles.js';
 
 export const MANAGED_DIRS = ['server', 'channels', 'codeTemplates', 'channelGroups'];
 
@@ -149,7 +150,7 @@ export async function recoverTree(root: string, envFiles: string | string[]): Pr
       !Array.isArray(journal.entries) || journal.entries.some(e => !ITEMS.includes(e.name) || typeof e.hadOld !== 'boolean') ||
       new Set(journal.entries.map(e => e.name)).size !== journal.entries.length ||
       typeof journal.envFile !== 'string' || !allowed.some(f => samePath(journal.envFile, f))) {
-    throw new Error(`invalid transaction journal or different env file: ${file}; use the original --dotenv selection to recover`);
+    throw new ReasonError(`invalid transaction journal or different env file: ${file}; recover with the env file the interrupted command used`, undefined, 'use the original --dotenv selection to recover');
   }
   if (journal.state === 'prepared') await rollback(root, journal);
   await cleanup(root, journal);

@@ -94,6 +94,6 @@ it('distinguishes saved configuration undo from runtime recovery and omits a fla
 it('refuses a map-overwrite flag on scoped push before any server mutation', async () => {
   const result = await push('--overwrite-config-map');
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain('--overwrite-config-map needs --whole-server');
+  expect(result.stderr).toContain('error: [flag-conflict] overwriting the configuration map is part of a whole-server push only');
   expect(mirth.writes).toEqual([]);
 });

@@ -29,6 +29,7 @@ import {
   type Json,
 } from '../types.js';
 import { parseJson } from '../json.js';
+import { ReasonError } from '../profiles.js';
 
 // --- shared helpers --------------------------------------------------------
 
@@ -1014,7 +1015,7 @@ async function discoverResources(config: CanonicalConfig, root: string, referenc
 async function implode(opts: ExplodeOptions): Promise<CanonicalConfig> {
   const root = path.resolve(opts.root);
   if (existsSync(path.join(root, '.channelvault-transaction.json'))) {
-    throw new Error('working tree has a pending replacement; run a channelvault CLI command with the original --dotenv selection to recover it before reading');
+    throw new ReasonError('working tree has a pending replacement; a channelvault CLI command run with the env file it started with recovers it, before anything reads the tree', undefined, 'run a channelvault command with the original --dotenv selection');
   }
   const serverDir = path.join(root, 'server');
   const configPath = path.join(serverDir, 'configuration.json');

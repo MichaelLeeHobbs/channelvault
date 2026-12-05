@@ -3,7 +3,6 @@ import { z } from 'zod';
 
 import { STATE_ACTIONS } from '../channelState.js';
 import { LEVELS, MAX_LIMIT, OUTCOMES } from '../logs.js';
-import { PLAN_HASH } from '../push/planHash.js';
 
 /**
  * `read`: changes nothing on the server (like the commands, it may take the
@@ -25,7 +24,8 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 const dir = z.string().min(1).optional().describe('working-tree directory, inside the folder the server was started in (default: that folder)');
 const readProfile = z.string().min(1).optional().describe("connection profile; default: the one the tree's installation selects");
 const writeProfile = z.string().min(1).describe('connection profile, named explicitly: writes never take one the tree or environment picked');
-const planHash = z.string().regex(PLAN_HASH).describe('the planHash from the matching *_plan call, made with the same arguments; the write refuses [plan-stale] if the plan changed');
+// Not checked here: the CLI refuses a malformed hash as [bad-plan-hash], the code agents already route on.
+const planHash = z.string().describe('the planHash from the matching *_plan call, made with the same arguments; the write refuses [plan-stale] if the plan changed');
 const names = (what: string) => z.array(z.string().min(1)).min(1).describe(what);
 // No bounds here: the CLI refuses an out-of-range limit as [bad-limit], the code agents already route on.
 const limit = z.number().int().optional().describe(`most items, 1 to ${MAX_LIMIT} (default 100)`);

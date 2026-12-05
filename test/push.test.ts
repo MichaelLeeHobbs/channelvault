@@ -431,7 +431,7 @@ describe('code review regressions', () => {
     const moved = ((lib(local, 0)['codeTemplates'] as Obj)['codeTemplate'] as Obj[]).splice(1, 1)[0]!;
     ((lib(local, 1)['codeTemplates'] as Obj)['codeTemplate'] as Obj[]).push(moved);
     expect(() => planPush(local, server(), { libraries: ['Routing'] })).toThrow(
-      'code template "trim" moved from "Formatting" to "Routing"; include both with --library',
+      'code template "trim" moved from "Formatting" to "Routing"; include both libraries',
     );
     // Both libraries in scope: a normal move.
     expect(summary(planPush(local, server(), { libraries: ['Routing', 'Formatting'] }))).toEqual([
@@ -491,7 +491,7 @@ describe('code review regressions', () => {
       { cwd: repo, encoding: 'utf8' },
     );
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('--whole-server replaces everything');
+    expect(r.stderr).toContain('error: [flag-conflict] a whole-server push replaces everything');
   });
 });
 
