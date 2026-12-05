@@ -3,6 +3,8 @@
  * and 4.5.2). They copy only the fields `logs` prints: a message's content
  * (PHI) is never copied, only its connectors' error text.
  */
+import { XMLParser } from 'fast-xml-parser';
+
 import { elementsOf, wrapped } from './shape.js';
 
 export interface ServerLogItem {
@@ -41,6 +43,7 @@ export interface EventItem {
 }
 
 export type ErrorKind = 'processing' | 'postProcessor' | 'response';
+export type WithheldField = ErrorKind | 'statusMessage' | 'responseData';
 
 export interface ConnectorError {
   metaDataId: number;
@@ -49,8 +52,15 @@ export interface ConnectorError {
   processing: string | null;
   postProcessor: string | null;
   response: string | null;
-  /** The texts whose receiver acknowledgment was replaced with `ACK_WITHHELD`. */
-  withheld: ErrorKind[];
+  statusMessage: string | null;
+  /**
+   * The response data, read only for a connector that errored with no other
+   * text (a JavaScript Writer's `new Response(ERROR, 'reason')`). It is
+   * message content, so it is `RESPONSE_DATA_WITHHELD` unless `showAck`.
+   */
+  responseData: string | null;
+  /** The fields whose text was replaced with `ACK_WITHHELD` or `RESPONSE_DATA_WITHHELD`. */
+  withheld: WithheldField[];
 }
 
 export interface ErroredMessage {
@@ -160,7 +170,37 @@ function errorText(cm: Obj, kind: string): string | null {
   return text ?? str(cm[`${kind}Error`]);
 }
 
+const responseParser = new XMLParser({ ignoreAttributes: true, parseTagValue: false, trimValues: false, htmlEntities: true });
+const nonBlank = (v: unknown): string | null => {
+  const text = str(v);
+  return text === null || text.trim() === '' ? null : text;
+};
+
+/**
+ * A destination's response, as Mirth stores it (seen on 4.5.2): `response.content`
+ * is a serialized Response, `<response><status/><message/><error/><statusMessage/></response>`.
+ * `new Response(ERROR, 'reason')` puts the reason in `<message>`, the response
+ * data; the three-argument form puts it in `<statusMessage>`. Anything that
+ * isn't that shape reads as no response.
+ */
+function responseOf(cm: Obj): { statusMessage: string | null; data: string | null } {
+  const stored = cm.response;
+  const text = stored !== null && typeof stored === 'object' ? str((stored as Obj).content) : null;
+  let parsed: unknown = null;
+  if (text !== null) {
+    try {
+      parsed = responseParser.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  const response = parsed !== null && typeof parsed === 'object' ? (parsed as Obj).response : null;
+  if (response === null || typeof response !== 'object') return { statusMessage: null, data: null };
+  return { statusMessage: nonBlank((response as Obj).statusMessage), data: nonBlank((response as Obj).message) };
+}
+
 export const ACK_WITHHELD = '[receiver acknowledgment withheld; a person can show it with: channelvault profile set <profile> --log-ack]';
+export const RESPONSE_DATA_WITHHELD = '[response data withheld, since it can hold message content; a person can show it with: channelvault profile set <profile> --log-ack]';
 
 // Mirth's HL7 v2 response validator writes this line first, then the receiver's
 // MSA-3 or ERR text, then the ACK itself. The parenthesis names the ACK code.
@@ -195,9 +235,10 @@ export interface ErroredMessagesOptions {
 
 /**
  * GET /channels/{id}/messages: each message's id, received date, and the
- * connectors that errored with their error text. Everything else (raw,
- * transformed and sent content, maps) is dropped here, and so is a
- * receiver's acknowledgment unless `showAck` (see `withholdAck`).
+ * connectors that errored with their error text and response status message.
+ * Everything else (raw, transformed and sent content, maps, the response) is
+ * dropped here, and so is a receiver's acknowledgment and the response data
+ * unless `showAck` (see `withholdAck` and `ConnectorError.responseData`).
  */
 export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions = {}): ErroredMessage[] {
   const messages = elementsOf(wrapped(json, 'list', 'messages')?.message);
@@ -208,6 +249,7 @@ export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions
       const cm = ((e ?? {}) as Obj).connectorMessage;
       if (cm === null || typeof cm !== 'object') return [];
       const c = cm as Obj;
+      const { statusMessage, data } = responseOf(c);
       const found: ConnectorError = {
         metaDataId: num(c.metaDataId) ?? 0,
         name: str(c.connectorName) ?? '',
@@ -215,9 +257,16 @@ export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions
         processing: errorText(c, 'processing'),
         postProcessor: errorText(c, 'postProcessor'),
         response: errorText(c, 'response'),
+        statusMessage,
+        responseData: null,
         withheld: [],
       };
-      for (const kind of options.showAck ? [] : ERROR_KINDS) {
+      const onlyResponseData = found.status === 'ERROR' && statusMessage === null && ERROR_KINDS.every(kind => !found[kind]);
+      if (onlyResponseData && data !== null) {
+        found.responseData = options.showAck ? data : RESPONSE_DATA_WITHHELD;
+        if (!options.showAck) found.withheld.push('responseData');
+      }
+      for (const kind of options.showAck ? [] : [...ERROR_KINDS, 'statusMessage'] as const) {
         const text = found[kind];
         if (text === null) continue;
         const result = withholdAck(text);

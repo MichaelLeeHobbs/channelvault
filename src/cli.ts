@@ -2933,8 +2933,8 @@ profileCommand.command('set')
   .option('--dotenv <path>', "env file for this server's trees, used when a tree has no .env of its own")
   .option('--user <user>', "username; asks for that user's password and logs in before saving")
   .option('--port <port>', 'Mirth server port; logs in before saving, so it must reach the same installation and certificate')
-  .option('--log-ack', "logs errors (and the MCP logs_errors tool) show a receiver's whole acknowledgment, which can hold patient data")
-  .option('--no-log-ack', "withhold a receiver's acknowledgment from error text again (the default)")
+  .option('--log-ack', "logs errors (and the MCP logs_errors tool) show a receiver's whole acknowledgment and a failed JavaScript Writer's response data, which can hold patient data")
+  .option('--no-log-ack', "withhold a receiver's acknowledgment and response data from error text again (the default)")
   .action(async (name: string, flags: { dotenv?: string; user?: string; port?: string; logAck?: boolean }) => {
     needTerminal('profile set');
     const profiles = await loadProfiles();
@@ -2989,7 +2989,7 @@ profileCommand.command('set')
     }
     process.stdout.write(`updated profile ${name}: ${changes.join(', ')}\n` +
       (flags.dotenv !== undefined ? `values already in another env file are not moved; move them to ${updated.dotenv} yourself\n` : '') +
-      (updated.logAck && !profile.logAck ? 'logs errors now shows receivers\' acknowledgments, which can hold patient data, to you and to any agent using this profile\n' : ''));
+      (updated.logAck && !profile.logAck ? 'logs errors now shows receivers\' acknowledgments and JavaScript Writers\' response data, which can hold patient data, to you and to any agent using this profile\n' : ''));
   });
 
 profileCommand.command('remove')

@@ -1,0 +1,753 @@
+{
+  "list": {
+    "message": {
+      "messageId": 2,
+      "serverId": "00000000-0000-4000-8000-000000000501",
+      "channelId": "00000000-0000-4000-8000-0000000006a6",
+      "receivedDate": {
+        "time": 1796448165318,
+        "timezone": "Etc/UTC"
+      },
+      "processed": true,
+      "connectorMessages": {
+        "@class": "linked-hash-map",
+        "entry": [
+          {
+            "int": 1,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 1,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D1",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 1,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 1,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 1,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>return new Response(ERROR, &apos;reason one&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 1,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message>reason one</message>\n  <error></error>\n  <statusMessage></statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d1",
+                    "response": {
+                      "status": "ERROR",
+                      "message": "reason one",
+                      "error": null,
+                      "statusMessage": null
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 0,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165325,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165337,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 1,
+              "orderId": 1
+            }
+          },
+          {
+            "int": 2,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 2,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D2",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 2,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 2,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 2,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>return new Response(ERROR, &apos;data two&apos;, &apos;status two&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 2,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message>data two</message>\n  <error></error>\n  <statusMessage>status two</statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d2",
+                    "response": {
+                      "status": "ERROR",
+                      "message": "data two",
+                      "error": null,
+                      "statusMessage": "status two"
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 0,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165325,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165337,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 2,
+              "orderId": 1
+            }
+          },
+          {
+            "int": 3,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 3,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D3",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 3,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 3,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 3,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>return new Response(ERROR, &apos;MSH|^~\\\\&amp;|RCV|FAC|||20261205||ACK|1|P|2.5\\rMSA|AE|1|PATIENT DOE JANE&apos;, &apos;status three&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 3,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message>MSH|^~\\&amp;|RCV|FAC|||20261205||ACK|1|P|2.5&#xd;MSA|AE|1|PATIENT DOE JANE</message>\n  <error></error>\n  <statusMessage>status three</statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d3",
+                    "response": {
+                      "status": "ERROR",
+                      "message": "MSH|^~\\&|RCV|FAC|||20261205||ACK|1|P|2.5\rMSA|AE|1|PATIENT DOE JANE",
+                      "error": null,
+                      "statusMessage": "status three"
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 0,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165325,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165337,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 3,
+              "orderId": 1
+            }
+          },
+          {
+            "int": 4,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 4,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D4",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 4,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 4,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 4,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>return new Response(ERROR, &apos;data four&apos;, &apos;MSH|^~\\\\&amp;|RCV|FAC|||20261205||ACK|1|P|2.5\\rMSA|AE|1|PATIENT DOE JANE&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 4,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message>data four</message>\n  <error></error>\n  <statusMessage>MSH|^~\\&amp;|RCV|FAC|||20261205||ACK|1|P|2.5&#xd;MSA|AE|1|PATIENT DOE JANE</statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d4",
+                    "response": {
+                      "status": "ERROR",
+                      "message": "data four",
+                      "error": null,
+                      "statusMessage": "MSH|^~\\&|RCV|FAC|||20261205||ACK|1|P|2.5\rMSA|AE|1|PATIENT DOE JANE"
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 0,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165326,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165337,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 4,
+              "orderId": 1
+            }
+          },
+          {
+            "int": 5,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 5,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D5",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 5,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 5,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 5,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>return new Response(ERROR, &apos;data five&apos;, &apos;status five&apos;, &apos;error five&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 5,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message>data five</message>\n  <error>error five</error>\n  <statusMessage>status five</statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d5",
+                    "response": {
+                      "status": "ERROR",
+                      "message": "data five",
+                      "error": "error five",
+                      "statusMessage": "status five"
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false,
+                "content": "error five"
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 1,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165325,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165337,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 5,
+              "orderId": 1
+            }
+          },
+          {
+            "int": 6,
+            "connectorMessage": {
+              "messageId": 2,
+              "metaDataId": 6,
+              "channelId": "00000000-0000-4000-8000-0000000006a6",
+              "channelName": "JS Writer Errors",
+              "connectorName": "D6",
+              "serverId": "00000000-0000-4000-8000-000000000501",
+              "receivedDate": {
+                "time": 1796448165321,
+                "timezone": "Etc/UTC"
+              },
+              "status": "ERROR",
+              "raw": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 6,
+                "contentType": "RAW",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "encoded": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 6,
+                "contentType": "ENCODED",
+                "content": "PID|1||123^^^MRN||DOE^JANE",
+                "dataType": "RAW"
+              },
+              "sent": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 6,
+                "contentType": "SENT",
+                "content": "<com.mirth.connect.connectors.js.JavaScriptDispatcherProperties version=\"4.5.2\">\n  <pluginProperties/>\n  <destinationConnectorProperties version=\"4.5.2\">\n    <queueEnabled>false</queueEnabled>\n    <sendFirst>false</sendFirst>\n    <retryIntervalMillis>10000</retryIntervalMillis>\n    <regenerateTemplate>false</regenerateTemplate>\n    <retryCount>0</retryCount>\n    <rotate>false</rotate>\n    <includeFilterTransformer>false</includeFilterTransformer>\n    <threadCount>1</threadCount>\n    <threadAssignmentVariable></threadAssignmentVariable>\n    <validateResponse>false</validateResponse>\n    <resourceIds class=\"linked-hash-map\">\n      <entry>\n        <string>Default Resource</string>\n        <string>[Default Resource]</string>\n      </entry>\n    </resourceIds>\n    <queueBufferSize>1000</queueBufferSize>\n    <reattachAttachments>true</reattachAttachments>\n  </destinationConnectorProperties>\n  <script>throw new Error(&apos;thrown six&apos;);</script>\n</com.mirth.connect.connectors.js.JavaScriptDispatcherProperties>"
+              },
+              "response": {
+                "encrypted": false,
+                "channelId": "00000000-0000-4000-8000-0000000006a6",
+                "messageId": 2,
+                "metaDataId": 6,
+                "contentType": "RESPONSE",
+                "content": "<response>\n  <status>ERROR</status>\n  <message></message>\n  <error>JavaScript Writer error\nERROR MESSAGE: Error evaluating JavaScript Writer\ncom.mirth.connect.server.MirthJavascriptTransformerException: \nCHANNEL:\tJS Writer Errors\nCONNECTOR:\tD6\nSCRIPT SOURCE:\tJavaScript Writer\nSOURCE CODE:\t\n94:         }\n95:         eval(&apos;importPackage(&apos; + Packages.java.lang.Class.forName(className).getPackage().getName() + &apos;)&apos;);\n96:     }\n97: }\n98: function doScript() {\n99: throw new Error(&apos;thrown six&apos;); \n100: }\nLINE NUMBER:\t99\nDETAILS:\tError: thrown six\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:99 (doScript)\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:101\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:296)\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:221)\n\tat com.mirth.connect.server.util.javascript.JavaScriptTask.call(JavaScriptTask.java:114)\n\tat java.base/java.util.concurrent.FutureTask.run(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(Unknown Source)\n\tat java.base/java.lang.Thread.run(Unknown Source)\n</error>\n  <statusMessage>Error evaluating JavaScript Writer [JavaScriptException: Error: thrown six (00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6#99)]</statusMessage>\n</response>",
+                "dataType": "RAW"
+              },
+              "sourceMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "java.util.Collections$UnmodifiableMap",
+                  "m": {
+                    "entry": {
+                      "string": "destinationSet",
+                      "linked-hash-set": {
+                        "int": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6,
+                          7
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "connectorMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "channelMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map"
+                }
+              },
+              "responseMapContent": {
+                "encrypted": false,
+                "content": {
+                  "@class": "map",
+                  "entry": {
+                    "string": "d6",
+                    "response": {
+                      "status": "ERROR",
+                      "message": null,
+                      "error": "JavaScript Writer error\nERROR MESSAGE: Error evaluating JavaScript Writer\ncom.mirth.connect.server.MirthJavascriptTransformerException: \nCHANNEL:\tJS Writer Errors\nCONNECTOR:\tD6\nSCRIPT SOURCE:\tJavaScript Writer\nSOURCE CODE:\t\n94:         }\n95:         eval('importPackage(' + Packages.java.lang.Class.forName(className).getPackage().getName() + ')');\n96:     }\n97: }\n98: function doScript() {\n99: throw new Error('thrown six'); \n100: }\nLINE NUMBER:\t99\nDETAILS:\tError: thrown six\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:99 (doScript)\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:101\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:296)\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:221)\n\tat com.mirth.connect.server.util.javascript.JavaScriptTask.call(JavaScriptTask.java:114)\n\tat java.base/java.util.concurrent.FutureTask.run(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(Unknown Source)\n\tat java.base/java.lang.Thread.run(Unknown Source)\n",
+                      "statusMessage": "Error evaluating JavaScript Writer [JavaScriptException: Error: thrown six (00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6#99)]"
+                    }
+                  }
+                }
+              },
+              "metaDataMap": null,
+              "processingErrorContent": {
+                "encrypted": false,
+                "content": "JavaScript Writer error\nERROR MESSAGE: Error evaluating JavaScript Writer\ncom.mirth.connect.server.MirthJavascriptTransformerException: \nCHANNEL:\tJS Writer Errors\nCONNECTOR:\tD6\nSCRIPT SOURCE:\tJavaScript Writer\nSOURCE CODE:\t\n94:         }\n95:         eval('importPackage(' + Packages.java.lang.Class.forName(className).getPackage().getName() + ')');\n96:     }\n97: }\n98: function doScript() {\n99: throw new Error('thrown six'); \n100: }\nLINE NUMBER:\t99\nDETAILS:\tError: thrown six\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:99 (doScript)\n\tat 00000000-0000-4000-8000-0000000006a6_JavaScript_Writer_6:101\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:296)\n\tat com.mirth.connect.connectors.js.JavaScriptDispatcher$JavaScriptDispatcherTask.doCall(JavaScriptDispatcher.java:221)\n\tat com.mirth.connect.server.util.javascript.JavaScriptTask.call(JavaScriptTask.java:114)\n\tat java.base/java.util.concurrent.FutureTask.run(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(Unknown Source)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(Unknown Source)\n\tat java.base/java.lang.Thread.run(Unknown Source)\n"
+              },
+              "postProcessorErrorContent": {
+                "encrypted": false
+              },
+              "responseErrorContent": {
+                "encrypted": false
+              },
+              "errorCode": 1,
+              "sendAttempts": 1,
+              "sendDate": {
+                "time": 1796448165326,
+                "timezone": "Etc/UTC"
+              },
+              "responseDate": {
+                "time": 1796448165343,
+                "timezone": "Etc/UTC"
+              },
+              "chainId": 6,
+              "orderId": 1
+            }
+          }
+        ]
+      }
+    }
+  }
+}
