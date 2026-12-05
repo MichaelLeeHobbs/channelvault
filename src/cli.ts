@@ -24,6 +24,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Command, CommanderError, Option } from 'commander';
 
 import { createExplodeEngine } from './explode/index.js';
+import { withSortedSets } from './unordered.js';
 import { XmlConfigAdapter } from './xml/index.js';
 import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type MirthClientExt } from './client/index.js';
 import type { ErroredMessage, ServerLogItem } from './client/logs.js';
@@ -1775,7 +1776,7 @@ addJsonFlag(addCommitFlags(addExtractFlag(addEnvFlag(
   commitPreflight(root, flags);
   const envFile = await envFileFor(root, flags);
   if (flags.commit) assertSecretsIgnored(root, envFile, false);
-  const config = xml.parse(await readFile(backupPath, 'utf8'));
+  const config = withSortedSets(xml.parse(await readFile(backupPath, 'utf8')));
   const source = `file:${path.resolve(backupPath)}`;
   const done = await writeTree(root, config, source, flags, envFile);
   finishTreeWrite(done, { envFile, root, verb: 'exploded', config, flags, extra: { source } }, () => commitTree(root, envFile, flags, 'explode', path.basename(backupPath)));

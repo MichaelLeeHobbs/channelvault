@@ -76,6 +76,15 @@ describe('createMirthClient', () => {
       expect(call(1)[0]).toBe(`${BASE}/codeTemplates/t1`);
     } finally { await client.close(); }
   });
+  // Push's "changed on the server during the push" check compares this read with the sorted configuration read.
+  it('reads a standalone template with its context types in name order', async () => {
+    const contextSet = (contextType: string[]) => ({ delegate: { contextType } });
+    fetchMock.mockResolvedValueOnce(loginResponse()).mockResolvedValueOnce(jsonResponse({ codeTemplate: { id: 't1', contextSet: contextSet(['SOURCE_RECEIVER', 'GLOBAL_DEPLOY', 'CHANNEL_PREPROCESSOR']) } }));
+    const client = createMirthClient(CONFIG);
+    try {
+      expect(await client.getCodeTemplate('t1')).toEqual({ id: 't1', contextSet: contextSet(['CHANNEL_PREPROCESSOR', 'GLOBAL_DEPLOY', 'SOURCE_RECEIVER']) });
+    } finally { await client.close(); }
+  });
   it.each([null, { codeTemplate: null }])('treats an absent template response %j as missing', async body => {
     fetchMock.mockResolvedValueOnce(loginResponse()).mockResolvedValueOnce(jsonResponse(body));
     const client = createMirthClient(CONFIG);

@@ -107,14 +107,16 @@ type Segment = string;
 
 /**
  * A stable address for a value: array elements are identified by `id` or
- * `metaDataId` when they have one, and configuration-map entries by their key,
- * so removing, reordering or adding elements does not move an existing
- * placeholder to a different value.
+ * `metaDataId` when they have one, a java.util.Properties entry by its name,
+ * and configuration-map entries by their key, so removing, reordering or
+ * adding elements does not move an existing placeholder to a different value.
  */
 function elementSegment(el: Json, index: number): Segment {
   if (el && typeof el === 'object' && !Array.isArray(el)) {
     const id = el['id'] ?? el['metaDataId'];
     if (typeof id === 'string' || typeof id === 'number') return `[${String(id)}]`;
+    const name = el['@name'] ?? el['@_name'];
+    if (typeof name === 'string') return `[${name}]`;
     const mapKey = CONFIG_PROPERTY in el ? configMapKeyOf(el) : undefined;
     if (mapKey !== undefined) return `[${mapKey}]`;
   }
