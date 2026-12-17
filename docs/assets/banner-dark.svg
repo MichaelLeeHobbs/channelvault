@@ -14,13 +14,14 @@
 </style>
 <rect class="card" x="0.5" y="0.5" width="999" height="439" rx="16"/>
 
-<text class="ink" x="40" y="100" font-size="52" font-weight="800" letter-spacing="-1.5">channelvault</text>
+<text class="ink" x="40" y="88" font-size="52" font-weight="800" letter-spacing="-1.5">channelvault</text>
 
-<text class="ink" x="40" y="168" font-size="27" font-weight="650">Push Mirth Connect code from</text>
-<text class="ink" x="40" y="204" font-size="27" font-weight="650">your editor to the server.</text>
+<text class="ink" x="40" y="142" font-size="27" font-weight="650">Push Mirth Connect code from</text>
+<text class="ink" x="40" y="176" font-size="27" font-weight="650">your editor to the server.</text>
 
-<text class="muted" x="40" y="248" font-size="17.5">Shows the plan, backs up, sends only what changed</text>
-<text class="muted" x="40" y="273" font-size="17.5">and redeploys. For you, or your AI agent over MCP.</text>
+<text class="ink" x="40" y="213" font-size="17.5">For teams on Mirth Connect, OIE or BridgeLink.</text>
+<text class="muted" x="40" y="240" font-size="17.5">Shows the plan, backs up, sends only what changed</text>
+<text class="muted" x="40" y="265" font-size="17.5">and redeploys, for you or your AI agent over MCP.</text>
 
 <rect class="strip" x="40" y="296" width="420" height="76" rx="10"/>
 <text class="accent" x="56" y="343" font-size="27" font-weight="800" letter-spacing="-0.5">~200,000</text>

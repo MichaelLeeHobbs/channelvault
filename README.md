@@ -1,7 +1,7 @@
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img alt="channelvault: push Mirth Connect code from your editor to the server. It shows the plan, backs up, sends only what changed and redeploys, for you or for your AI agent over MCP. Used with a production Mirth 4.5.0 server that handles about 200,000 messages a day (the maintainer's team, December 2026). A command-line tool and MCP server, MIT licensed, for Node 20.18.1 or later. The example runs channelvault push ./mirth --profile prod --deploy: it lists one channel to update and redeploy, ADT Inbound Router, asks Continue, backs up the server to a dated file in ~/.channelvault/backups, and reports pushed 1 change and deployed 1 of 1 channel. Then channelvault diff ./mirth reports no differences: the working tree matches the server." src="docs/assets/banner-light.svg" width="100%">
+  <img alt="channelvault: push Mirth Connect code from your editor to the server. For teams on Mirth Connect, Open Integration Engine (OIE) or BridgeLink. It shows the plan, backs up, sends only what changed and redeploys, for you or for your AI agent over MCP. Used with a production Mirth 4.5.0 server that handles about 200,000 messages a day (the maintainer's team, December 2026). A command-line tool and MCP server, MIT licensed, for Node 20.18.1 or later. The example runs channelvault push ./mirth --profile prod --deploy: it lists one channel to update and redeploy, ADT Inbound Router, asks Continue, backs up the server to a dated file in ~/.channelvault/backups, and reports pushed 1 change and deployed 1 of 1 channel. Then channelvault diff ./mirth reports no differences: the working tree matches the server." src="docs/assets/banner-light.svg" width="100%">
 </picture>
 </p>
 
@@ -13,18 +13,24 @@ We fought that API so you don't have to: `channelvault push`.
 
 channelvault turns a Mirth Connect server (NextGen Connect, Open Integration Engine or BridgeLink) into a folder of `.js` and JSON files, and gets your changes back onto the server. A push shows its plan and asks first, backs up the server, sends only what changed, and redeploys the channels it touched when you add `--deploy`. It is for teams who export and import channels by hand in the Administrator today, with no diff to review.
 
-Edit one transformer step in your editor, or let your agent do it, then:
+Say you, or your agent, add a line to one transformer step:
+
+```js
+// channels/ADT-Inbound-Router/source/transformer/1.normalizePatientId.js
+channelMap.put('facility', msg['MSH']['MSH.4']['MSH.4.1'].toString());
+```
+
+Ask what a push would do, without changing anything:
 
 ```console
-$ channelvault push ./mirth --profile prod --deploy
+$ channelvault push ./mirth --profile prod --deploy --plan-only
 Push to https://mirth.example.com:8443 (profile prod):
   update  channel ADT Inbound Router
 then redeploy: ADT Inbound Router
-Continue? [y/N] y
-backed up the server to ~/.channelvault/backups/prod-20261217T000155Z.xml (undo with: channelvault restore …)
-pushed 1 change(s)
-deployed 1 of 1 channel(s)
+plan only: nothing was changed
 ```
+
+Run it again without `--plan-only` to push, as in the picture above. It asks first, and prints the command that undoes the push.
 
 Your AI agent gets the same steps as tools, through the built-in [MCP server](#mcp-server): it can plan a push, and a push applies only the plan it was given. Because the folder is plain text, every change is also a git diff you can review, and you can move it between servers.
 
@@ -39,11 +45,11 @@ Your AI agent gets the same steps as tools, through the built-in [MCP server](#m
 </picture>
 </p>
 
-- **In production.** The maintainer's team uses channelvault today (December 2026) to pull from and push to a production Mirth 4.5.0 server that handles about 200,000 messages a day. That is the server's traffic: channelvault changes its configuration and doesn't process messages.
-- **You can check this one.** 36 public exports from nine open-source projects, Mirth 3.0 to OIE 4.6, come back equal after being split into files and put together again. They are in [test/fixtures/third-party](test/fixtures/third-party), and `test/third-party-corpus.test.ts` runs them.
-- **The maintainer's first trial on a real configuration** (2026-09-24, 40 channels and 112 code templates, on an isolated Mirth 4.5.2 server): an exact round trip, with 39 secrets moved to `.env`.
-- **What didn't work.** That trial also found bugs: a stray line ending made `push` send the same script again on every run, and one multi-line value couldn't be stored in `.env`. Both are fixed; the [roadmap](docs/roadmap.md#decisions) lists the rest.
-- **What isn't covered.** The automated tests of live commands run against Mirth 4.5.2 only. Open Integration Engine is covered by its exports, offline, and no BridgeLink export is in the tests yet.
+- **In production:** the maintainer's team pulls from and pushes to that production Mirth 4.5.0 server today (December 2026). The messages are the server's own traffic; channelvault doesn't process them.
+- **Check it yourself:** the 36 exports come from nine open-source projects, Mirth 3.0 to OIE 4.6. They are [in this repo](test/fixtures/third-party), and `test/third-party-corpus.test.ts` runs them.
+- **First real trial** (the maintainer's, 2026-09-24, on an isolated Mirth 4.5.2 server): 40 channels and 112 code templates came back exactly.
+- **What didn't work:** that trial found bugs, since fixed. One script was pushed again on every run, and one multi-line value didn't fit in `.env` ([the rest](docs/roadmap.md#decisions)).
+- **Not covered yet:** live commands are tested on Mirth 4.5.2 only, OIE only through its exports, and there is no BridgeLink export in the tests.
 
 ## How it works
 
@@ -51,11 +57,9 @@ Your AI agent gets the same steps as tools, through the built-in [MCP server](#m
 | --- | --- | --- |
 | Pull | `channelvault pull ./mirth --profile prod` | The server's configuration becomes a folder: every transformer, filter, connector and code-template script is its own `.js` file, the rest is JSON, and the passwords it detects go to a git-ignored `.env` |
 | Edit | your editor, or your agent | Change a file, and commit it like any other code |
-| Compare | `channelvault diff ./mirth` | Shows what differs from the server |
-| Plan | `channelvault push ./mirth --plan-only` | Shows what a push would change and what would stop it; changes nothing |
-| Push | `channelvault push ./mirth --profile prod` | Asks, backs up the server, checks that nobody else changed those resources, then sends only what changed; add `--deploy` to redeploy too |
+| Plan | `channelvault push ./mirth --plan-only` | Shows what a push would change and what would stop it, and changes nothing; `channelvault diff ./mirth` shows the lines |
+| Push | `channelvault push ./mirth --profile prod` | Asks, backs up the server, checks that nobody else changed those resources, then sends only what changed; add `--deploy` to redeploy too. It prints the `restore` command that puts the server's saved configuration back |
 | Check | `channelvault logs errors ./mirth --since 1h` | Errored messages per channel, error text only |
-| Undo | the `restore` command the push printed | Puts the whole server's saved configuration back as it was before the push |
 
 ## Install
 
@@ -70,13 +74,22 @@ channelvault pull ./mirth --profile prod
 `profile add` shows the server's certificate fingerprint for you to confirm, then asks for the password (8 characters or more). When the pull works, it says what it wrote:
 
 ```
-stored 7 secret value(s) in /srv/config/mirth/.env
-pulled 5 channels, 6 code templates -> /srv/config/mirth
+stored 7 secret value(s) in /srv/mirth/.env
+pulled 5 channels, 6 code templates -> /srv/mirth
 ```
 
 Then change a script and run `channelvault push ./mirth --profile prod --plan-only` to see what a push would do, without changing anything. Before the first real push to a production server, read [First production use](#first-production-use).
 
-- **The pull stopped and listed a secret?** It found what looks like a password inside a script or URL, and wrote nothing. Rerun it with `--extract-secrets`, or allow a false positive: see "Secrets inside scripts and URLs" under [Secrets](#secrets-and-per-environment-values).
+If the first pull finds what looks like a password inside a script or URL, it stops and says where:
+
+```
+error: found 1 possible secret(s) that would be stored in plain text; nothing was written:
+  db-connection-call   Legacy Poller › sourceConnector › script
+Rerun with --extract-secrets to move them to /srv/mirth/.env, or list false positives in channelvault.allow.json.
+```
+
+"Secrets inside scripts and URLs", under [Secrets](#secrets-and-per-environment-values), explains both choices.
+
 - **No server at hand?** `channelvault explode backup.xml ./mirth` builds the same folder from an Administrator *Backup Config* file.
 - **Why `@next`?** 0.3.0 is in release candidates, published under the `next` tag; `latest` stays on 0.2.1 until 0.3.0 is final, and 0.2.1 has no profiles, logs or MCP server.
 - **In a project**, add it as a dev dependency, `npm install -D @ubercode/channelvault@next`, and run it as `npx channelvault`. To try it without installing: `npx @ubercode/channelvault@next --help`.
@@ -361,11 +374,11 @@ A false positive that an earlier version already extracted stays in the tree as 
 `push` sends only what changed, one resource at a time: channels, code templates (and library membership), and global scripts. It prints the plan and asks before applying it.
 
 ```
-channelvault push ./mirth                                # everything that changed
-channelvault push ./mirth --channel "ADT Router"         # just this channel (repeat --channel for more)
-channelvault push ./mirth --library Formatting --deploy  # one library, then redeploy the channels using it
-channelvault push ./mirth --deploy-new                   # also deploy the channels this push creates
-channelvault push ./mirth --config-map-key HL7_TEXT_LEGACY  # just this configuration-map key (repeatable)
+channelvault push ./mirth --profile prod                                # everything that changed
+channelvault push ./mirth --profile prod --channel "ADT Router"         # just this channel (repeatable)
+channelvault push ./mirth --profile prod --library Formatting --deploy  # one library; redeploy channels using it
+channelvault push ./mirth --profile prod --deploy-new                   # also deploy the channels it creates
+channelvault push ./mirth --profile prod --config-map-key HL7_TEXT_LEGACY  # just this key (repeatable)
 ```
 
 - A tree exploded from an XML backup is refused (its shape differs from the live API's); `--ignore-origin` overrides that.
@@ -565,10 +578,10 @@ channelvault logs events --profile prod --outcome FAILURE --since 1d
 `backup` saves the server's configuration exactly as the Administrator's *Backup Config* does, so the Administrator can restore it too. `restore` puts one back. They are for recovery, outside the git workflow: the tree is what you review and promote.
 
 ```
-channelvault backup                              # ~/.channelvault/backups/prod-20260925T143012Z.xml
-channelvault backup --out before-upgrade.xml     # exactly this file
-channelvault restore                             # the newest backup of this server
-channelvault restore ~/.channelvault/backups/prod-20260925T143012Z.xml --deploy
+channelvault backup --profile prod                              # ~/.channelvault/backups/prod-20260925T143012Z.xml
+channelvault backup --profile prod --out before-upgrade.xml     # exactly this file
+channelvault restore --profile prod                             # the newest backup of this server
+channelvault restore ~/.channelvault/backups/prod-20260925T143012Z.xml --profile prod --deploy
 ```
 
 A backup holds every password in plain text. Keep backups off shared drives and out of CI artifacts.
@@ -649,7 +662,7 @@ Everything centers on one in-memory representation, the **canonical config**: a 
 
 The explode engine (`src/explode`) projects a canonical config onto a directory tree and reverses it. Script bodies move to sidecar `.js` files, leaving `{ "@file": "..." }` in their place; split-out resources leave `{ "@ref": "..." }`.
 
-The two adapters produce **different shapes** for the same server (XML: `@_version`, all-string values; live: `@version`, native types), and nothing converts between them yet. `push` refuses an XML-exploded tree and `implode` refuses a live-pulled one unless you pass `--force`.
+The two adapters produce **different shapes** for the same server (XML: `@_version`, all-string values; live: `@version`, native types), and nothing converts between them yet. `push` refuses an XML-exploded tree unless you pass `--ignore-origin`, and `implode` refuses a live-pulled one unless you pass `--force`.
 
 </details>
 
