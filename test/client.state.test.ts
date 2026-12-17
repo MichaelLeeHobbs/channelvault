@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { channelSettingsOf, channelStatesOf, channelStatisticsOf, idsAndNamesOf } from '../src/client/index.js';
-import { receivedDateOf } from '../src/client/logs.js';
+import { storedMessagesOf } from '../src/client/logs.js';
 
 // Shapes as Mirth 4.5.2 answers them.
 describe('channelStatesOf', () => {
@@ -60,11 +60,14 @@ describe('channelSettingsOf', () => {
   });
 });
 
-describe('receivedDateOf', () => {
-  it('reads the first message, answers null for none, and refuses a message without a date', () => {
-    expect(receivedDateOf({ list: { message: { messageId: 3, receivedDate: { time: 1_797_480_348_939, timezone: 'UTC' } } } })).toEqual(new Date(1_797_480_348_939));
-    expect(receivedDateOf({ list: null })).toBeNull();
-    expect(() => receivedDateOf({ list: { message: { messageId: 3 } } })).toThrow('no received date');
+describe('storedMessagesOf', () => {
+  it('reads a list, a lone message and none, and refuses a message without a date or an id', () => {
+    const receivedDate = { time: 1_797_480_348_939, timezone: 'UTC' }, received = new Date(1_797_480_348_939);
+    expect(storedMessagesOf({ list: { message: [{ messageId: 4, receivedDate }, { messageId: 3, receivedDate, connectorMessages: {} }] } })).toEqual([{ messageId: 4, received }, { messageId: 3, received }]);
+    expect(storedMessagesOf({ list: { message: { messageId: 3, receivedDate } } })).toEqual([{ messageId: 3, received }]);
+    expect(storedMessagesOf({ list: null })).toEqual([]);
+    expect(() => storedMessagesOf({ list: { message: { messageId: 3 } } })).toThrow('no received date');
+    expect(() => storedMessagesOf({ list: { message: { receivedDate } } })).toThrow('no messageId');
   });
 });
 

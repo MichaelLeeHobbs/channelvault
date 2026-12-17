@@ -2410,8 +2410,8 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
     // One channel at a time, and its messages after its count: overlapping dated requests can each get a wrong answer (see checkedCount).
     for (const c of selected) {
       const checked = await checkedCount({
-        count: () => client.countMessages(c.id, { status: 'ERROR', since }),
-        newestReceived: () => client.getNewestReceivedDate(c.id, { status: 'ERROR' }),
+        count: maxMessageId => client.countMessages(c.id, { status: 'ERROR', since, maxMessageId }),
+        stored: page => client.getStoredMessages(c.id, { status: 'ERROR', ...page }),
         since,
       });
       if (checked.contradicted) {
@@ -2429,6 +2429,11 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
       for (let offset = 0, misses = 0; messages.length < want && misses < DATED_ATTEMPTS;) {
         const size = Math.min(ERRORS_PAGE, want - messages.length), from = offset;
         const page = await askDated(() => client.getErroredMessages(c.id, size, since, from, { showAck }));
+        // A misread date can reach back past the window too.
+        if (page.some(m => m.receivedDate !== null && Date.parse(m.receivedDate) < since.getTime())) {
+          misses++;
+          continue;
+        }
         offset += page.length;
         // A message erroring mid-read shifts the pages; skip the repeat.
         const added = page.filter(m => !seen.has(m.messageId));
@@ -2476,8 +2481,8 @@ async function stats(dir: string | undefined, flags: StatsFlags): Promise<void> 
     // One channel at a time: overlapping counts can each get a wrong answer (see checkedCount).
     for (const status of selected) {
       const window = since && await windowCount({
-        count: () => client.countMessages(status.channelId, { since }),
-        newestReceived: () => client.getNewestReceivedDate(status.channelId),
+        count: maxMessageId => client.countMessages(status.channelId, { since, maxMessageId }),
+        stored: page => client.getStoredMessages(status.channelId, page),
         since,
         now,
         deployed: isDeployed(status),

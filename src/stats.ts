@@ -1,10 +1,13 @@
-import type { ChannelStatistics, ChannelSettings, StatusCounts } from './client/index.js';
+import type { ChannelStatistics, ChannelSettings, StatusCounts, StoredMessagesPage } from './client/index.js';
+import type { StoredMessage } from './client/logs.js';
 import type { ApiError } from './types.js';
 
 export type UnknownReason = 'count-contradicted' | 'storage-disabled' | 'storage-unknown' | 'not-redeployed' | 'pruned-in-window' | 'store-emptied';
 
+export const COUNT_CONTRADICTED = "the server's count doesn't agree with the received dates of its stored messages";
+
 const UNKNOWN_TEXT: Record<UnknownReason, string> = {
-  'count-contradicted': 'the server counted no messages, but its newest stored message was received in the window; run it again',
+  'count-contradicted': `${COUNT_CONTRADICTED}; run it again`,
   'storage-disabled': "the channel's message storage is disabled, so Mirth keeps no messages to count",
   'storage-unknown': "the channel's message storage mode could not be read",
   'not-redeployed': 'the saved channel may not be the revision that is running, so the storage mode it runs with can\'t be read; redeploy it',
@@ -41,12 +44,15 @@ export interface StatsRow extends Counted, Partial<WindowCount> {
   connectors: (Counted & { metaDataId: number | null; name: string })[];
 }
 
-export interface WindowEvidence {
-  /** The channel's messages received since `since`; null when it has never been deployed. */
-  count: () => Promise<number | null>;
-  /** When the newest message still stored was received; null when none is. Asked only when the count is 0. */
-  newestReceived: () => Promise<Date | null>;
+export interface CountEvidence {
+  /** The channel's messages received since `since`, up to `maxMessageId`; null when it has never been deployed. */
+  count: (maxMessageId?: number) => Promise<number | null>;
+  /** The same messages whenever they were received, highest id first, asked for without a date. */
+  stored: (page: Omit<StoredMessagesPage, 'status'>) => Promise<StoredMessage[]>;
   since: Date;
+}
+
+export interface WindowEvidence extends CountEvidence {
   now: Date;
   deployed: boolean;
   revisionDelta: number | null;
@@ -56,7 +62,7 @@ export interface WindowEvidence {
   storageMode: () => Promise<string | null>;
 }
 
-async function unprovenZero(e: WindowEvidence, newest: Date | null): Promise<UnknownReason | null> {
+async function unprovenZero(e: WindowEvidence, newest: StoredMessage | null): Promise<UnknownReason | null> {
   // Verified on 4.5.2: a deployed channel keeps its old storage mode until it is redeployed, while GET /channels/{id} answers with the saved one.
   if (e.deployed && e.revisionDelta !== 0) return 'not-redeployed';
   const mode = await e.storageMode();
@@ -84,24 +90,42 @@ export async function askDated<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
-/** `newest` is what a zero was checked against; null when nothing is stored, and not read for any other count. */
-export type CheckedCount = { contradicted: true } | { contradicted: false; count: number | null; newest: Date | null };
+/** `newest` is null when nothing is stored. */
+export type CheckedCount = { contradicted: true } | { contradicted: false; count: number | null; newest: StoredMessage | null };
 
 /**
  * Mirth 4.5.2 parses every request's dates with one shared SimpleDateFormat,
- * which isn't thread-safe: when requests overlap, from any client, it can
- * answer 0 for a channel with messages. So a zero also has to agree with the
- * newest message the count covers, which is read without a date. Never overlap
- * two calls.
+ * which isn't thread-safe: when requests overlap, from any client, it can read
+ * the date as another moment and count too few messages or too many, most often
+ * the whole store. So a count of n also has to agree with the stored messages,
+ * read without a date: the newest n were received in the window and the one
+ * before them wasn't. Never overlap two calls.
  */
-export async function checkedCount({ count, newestReceived, since }: Pick<WindowEvidence, 'count' | 'newestReceived' | 'since'>): Promise<CheckedCount> {
+export async function checkedCount({ count, stored, since }: CountEvidence): Promise<CheckedCount> {
+  const [newest = null] = await stored({ offset: 0, limit: 1 });
+  // Messages that arrive from here on would shift the positions.
+  const maxMessageId = newest?.messageId;
+  const inWindow = (message: StoredMessage | null | undefined) => message != null && message.received >= since;
+  const check = async (n: number): Promise<'right' | 'wrong' | 'out of order'> => {
+    if (n === 0) return inWindow(newest) ? 'wrong' : 'right';
+    const [nth, before] = await stored({ offset: n - 1, limit: 2, ...(maxMessageId === undefined ? {} : { maxMessageId }) });
+    if (inWindow(newest) && inWindow(nth) && !inWindow(before)) return 'right';
+    return before === undefined ? 'wrong' : 'out of order';
+  };
+  const answers = new Map<number, 'wrong' | 'out of order'>();
   for (let attempt = 0; attempt < DATED_ATTEMPTS; attempt++) {
-    const counted = await askDated(count);
-    if (counted !== 0) return { contradicted: false, count: counted, newest: null };
-    const newest = await newestReceived();
-    if (newest === null || newest < since) return { contradicted: false, count: 0, newest };
+    const counted = await askDated(() => count(maxMessageId));
+    if (counted === null) return { contradicted: false, count: null, newest };
+    if (answers.has(counted)) continue;
+    const answer = await check(counted);
+    if (answer === 'right') return { contradicted: false, count: counted, newest };
+    answers.set(counted, answer);
   }
-  return { contradicted: true };
+  // Imported messages keep their received date but get new ids, so a right count
+  // can fail the check, and then does every time. Repeating proves nothing for a
+  // count of the whole store: a misread date gives that one many times in a row.
+  const [[same, answer] = []] = answers;
+  return answers.size === 1 && same !== undefined && answer === 'out of order' ? { contradicted: false, count: same, newest } : { contradicted: true };
 }
 
 export async function windowCount(e: WindowEvidence): Promise<WindowCount> {

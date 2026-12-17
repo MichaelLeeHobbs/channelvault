@@ -15,7 +15,7 @@ import { ACK_WITHHELD, RESPONSE_DATA_WITHHELD } from '../src/client/logs.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import type { CanonicalConfig, Json } from '../src/types.js';
 import { runCli } from './helpers/cli.js';
-import { startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
+import { messageStore, startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const cli = { execPath: process.execPath, prefix: ['--import', pathToFileURL(path.join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, path.join(repo, 'src', 'cli.ts')] };
@@ -286,12 +286,8 @@ describe('boundaries', () => {
 
   it("withhold a receiver's acknowledgment from logs_errors unless the profile shows it, and take no argument that shows it", async () => {
     const nack = 'NACK sent from receiver. (Error)\nACC-RECEIVER-TEXT\n\nMSH|^~\\&|RECV|FAC|SEND|FAC|20260101000000||ACK|1|P|2.3\rMSA|AE|1|ACC-RECEIVER-TEXT';
-    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
-    handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
-    handlers.push((r) => (r.path === '/api/channels/c2/messages' ? { status: 200, body: { list: null } } : undefined));
     const connectorMessage = { metaDataId: 1, connectorName: 'To PACS', status: 'ERROR', processingErrorContent: { content: nack } };
-    const body = { list: { message: { messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } } } };
-    handlers.push((r) => (r.path === '/api/channels/c1/messages' ? { status: 200, body } : undefined));
+    handlers.push(messageStore('c1', [{ messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } }]), messageStore('c2', []));
     const connector = (data: Record<string, unknown>) => (data as { channels: Array<{ messages: Array<{ connectors: Array<Record<string, unknown>> }> }> }).channels[0]!.messages[0]!.connectors[0];
 
     const withheld = await call('logs_errors', { profile: 'test' });
@@ -308,14 +304,11 @@ describe('boundaries', () => {
 
   it("carry a JavaScript Writer's status message in logs_errors, and withhold its response data unless the profile shows it", async () => {
     const response = (message: string, statusMessage: string) => ({ content: `<response><status>ERROR</status><message>${message}</message><error></error><statusMessage>${statusMessage}</statusMessage></response>` });
-    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
-    handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
-    handlers.push((r) => (r.path === '/api/channels/c2/messages' ? { status: 200, body: { list: null } } : undefined));
     const entry = [
       { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'D1', status: 'ERROR', response: response('ACC-REASON-ONE', '') } },
       { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'D2', status: 'ERROR', response: response('ACC-DATA-TWO', 'status two') } },
     ];
-    handlers.push((r) => (r.path === '/api/channels/c1/messages' ? { status: 200, body: { list: { message: { messageId: 5, connectorMessages: { entry } } } } } : undefined));
+    handlers.push(messageStore('c1', [{ messageId: 5, connectorMessages: { entry } }]), messageStore('c2', []));
     const connectors = (data: Record<string, unknown>) => (data as { channels: Array<{ messages: Array<{ connectors: Array<Record<string, unknown>> }> }> }).channels[0]!.messages[0]!.connectors;
 
     const withheld = await call('logs_errors', { profile: 'test' });
@@ -335,7 +328,7 @@ describe('boundaries', () => {
   it('pass every stats argument to the command', async () => {
     mirth.deployed.add('c1').add('c2');
     handlers.push((r) => (r.path === '/api/server/channelMetadata' ? { status: 200, body: { map: null } } : undefined));
-    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 500, raw: 'The following channel IDs do not exist: c1' } : undefined));
+    handlers.push((r) => (r.path.startsWith('/api/channels/c1/messages') ? { status: 500, raw: 'The following channel IDs do not exist: c1' } : undefined));
     const data = await call('stats', { profile: 'test', since: '1h', channels: ['Alpha'], zeroOnly: true });
     expect(data).toMatchObject({ kind: 'stats', checked: 1, unknown: [], channels: [{ channelName: 'Alpha', receivedInWindow: 0, neverDeployed: true }] });
     expect(data['since']).not.toBeNull();

@@ -33,8 +33,8 @@ import { withSortedContexts, withSortedSets } from '../unordered.js';
 import { withDerivedChannelLinks } from './associations.js';
 import { elementsOf, num, wrapped } from './shape.js';
 import {
-  connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, receivedDateOf, serverLogItemsOf,
-  type ConnectionLogItem, type ErroredMessage, type ErroredMessagesOptions, type EventItem, type ServerLogItem,
+  connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf, storedMessagesOf,
+  type ConnectionLogItem, type ErroredMessage, type ErroredMessagesOptions, type EventItem, type ServerLogItem, type StoredMessage,
 } from './logs.js';
 import { ReasonError } from '../profiles.js';
 
@@ -189,9 +189,12 @@ export interface MirthClientExt extends MirthClient {
    * null when the channel has never been deployed, so it has no message store.
    * With `since`, never overlap two calls: see `checkedCount`.
    */
-  countMessages(channelId: string, filter?: { status?: 'ERROR'; since?: Date }): Promise<number | null>;
-  /** When the newest message still stored was received, or with `status` the newest with a connector in it; null when none is. Only the date is kept. */
-  getNewestReceivedDate(channelId: string, filter?: { status?: 'ERROR' }): Promise<Date | null>;
+  countMessages(channelId: string, filter?: { status?: 'ERROR'; since?: Date; maxMessageId?: number }): Promise<number | null>;
+  /**
+   * The messages still stored, highest id first, or with `status` only those with a connector in it;
+   * none when the channel has never been deployed. Only each id and received date is kept.
+   */
+  getStoredMessages(channelId: string, page: StoredMessagesPage): Promise<StoredMessage[]>;
   /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
   getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number, options?: ErroredMessagesOptions): Promise<ErroredMessage[]>;
 }
@@ -225,6 +228,13 @@ export interface ChannelSettings {
   enabled: boolean;
   /** Days a message's metadata is kept; null keeps it for good. */
   pruneMetaDataDays: number | null;
+}
+
+export interface StoredMessagesPage {
+  status?: 'ERROR';
+  offset: number;
+  limit: number;
+  maxMessageId?: number;
 }
 
 export interface EventFilter {
@@ -576,25 +586,24 @@ class MirthClientImpl implements MirthClientExt {
     return since ? events.filter(e => !(Date.parse(e.date) < since.getTime())) : events;
   }
 
-  async countMessages(channelId: string, { status, since }: { status?: 'ERROR'; since?: Date } = {}): Promise<number | null> {
-    const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/count`, {
-      query: { status, startDate: since ? mirthDate(since) : undefined },
-      headers: { Accept: 'application/json' },
-    }).catch((err: Error & ApiError) => {
-      // A never-deployed channel: 500 with a ChannelDoesNotExistException whose
-      // XML tag `readableBody` strips, leaving its detail message (3.12, 4.5.2).
-      if (err.status === 500 && /channel IDs do not exist|ChannelDoesNotExist/.test(String(err.body ?? ''))) return null;
-      throw err;
-    });
+  async countMessages(channelId: string, { status, since, maxMessageId }: { status?: 'ERROR'; since?: Date; maxMessageId?: number } = {}): Promise<number | null> {
+    const response = await this.messageStore(channelId, '/count', { status, maxMessageId, startDate: since ? mirthDate(since) : undefined });
     return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
   }
 
-  async getNewestReceivedDate(channelId: string, { status }: { status?: 'ERROR' } = {}): Promise<Date | null> {
-    const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
-      query: { status, limit: 1, offset: 0, includeContent: false },
-      headers: { Accept: 'application/json' },
+  async getStoredMessages(channelId: string, { status, offset, limit, maxMessageId }: StoredMessagesPage): Promise<StoredMessage[]> {
+    const response = await this.messageStore(channelId, '', { status, maxMessageId, offset, limit, includeContent: false });
+    return response ? storedMessagesOf(await this.readJson(response, 'messages')) : [];
+  }
+
+  /** Null for a channel never deployed, which has no message store. */
+  private async messageStore(channelId: string, path: '' | '/count', query: Record<string, unknown>): Promise<Response | null> {
+    return this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages${path}`, { query, headers: { Accept: 'application/json' } }).catch((err: Error & ApiError) => {
+      // 500 with a ChannelDoesNotExistException whose XML tag `readableBody`
+      // strips, leaving its detail message (3.12, 4.5.2).
+      if (err.status === 500 && /channel IDs do not exist|ChannelDoesNotExist/.test(String(err.body ?? ''))) return null;
+      throw err;
     });
-    return receivedDateOf(await this.readJson(response, 'messages'));
   }
 
   async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0, options: ErroredMessagesOptions = {}): Promise<ErroredMessage[]> {
