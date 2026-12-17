@@ -1,6 +1,7 @@
 import type { ConnectionLogItem, ErroredMessage, EventItem, ServerLogItem } from './client/logs.js';
 import { ReasonError } from './profiles.js';
 import { redactServerText } from './secrets/scrub.js';
+import type { UnknownReason } from './stats.js';
 
 export const DEFAULT_LIMIT = 100;
 /** Also the most an MCP tool may ask for: it keeps a whole log buffer out of an agent's context. */
@@ -11,8 +12,6 @@ export const MIN_INTERVAL_S = 2;
 /** Node clamps a timer over 2^31-1 ms to 1 ms, which would poll flat out; an hour is far below that. */
 export const MAX_INTERVAL_S = 3600;
 export const DEFAULT_ERRORS_SINCE = '24h';
-/** One count request per channel; a production server can have hundreds. */
-export const COUNT_CONCURRENCY = 6;
 /** Errored messages arrive with their whole content, which can be megabytes each. */
 export const ERRORS_PAGE = 50;
 
@@ -97,20 +96,6 @@ export function redactDeep<T>(value: T, secrets: ReadonlySet<string>, redactKeys
   return value;
 }
 
-/** `fn` over `items` with at most `limit` running at once, results in input order. */
-export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 const indent = (text: string, by = '    '): string => text.replace(/\r?\n$/, '').split(/\r?\n/).map((line) => `${by}${line}`).join('\n');
 
 export function formatServerItem(item: ServerLogItem): string {
@@ -137,6 +122,21 @@ export interface ChannelErrors {
   name: string;
   errored: number;
   messages: ErroredMessage[];
+}
+
+/** A channel whose errored messages Mirth couldn't count, in the terms `stats` uses for its unknown channels. */
+export interface UnknownErrors {
+  id: string;
+  name: string;
+  errored: null;
+  unknownReason: Extract<UnknownReason, 'count-contradicted'>;
+}
+
+export function formatUnknownErrors(unknown: UnknownErrors[]): string {
+  return [
+    `unknown: ${unknown.length} channel(s)`,
+    ...unknown.map(c => `  ${c.name}: the server counted no errored messages, but its newest errored message was received in the window; run it again`),
+  ].join('\n');
 }
 
 export function formatChannelErrors(channel: ChannelErrors): string {

@@ -1,4 +1,5 @@
 import type { ChannelStatistics, ChannelSettings, StatusCounts } from './client/index.js';
+import type { ApiError } from './types.js';
 
 export type UnknownReason = 'count-contradicted' | 'storage-disabled' | 'storage-unknown' | 'not-redeployed' | 'pruned-in-window' | 'store-emptied';
 
@@ -15,7 +16,8 @@ const UNKNOWN_TEXT: Record<UnknownReason, string> = {
 const COUNTABLE_MODES: ReadonlySet<string> = new Set(['DEVELOPMENT', 'PRODUCTION', 'RAW', 'METADATA']);
 
 const DAY_MS = 86_400_000;
-const COUNT_ATTEMPTS = 5;
+/** Most times a dated request is sent before giving up on it: see `checkedCount`. */
+export const DATED_ATTEMPTS = 5;
 
 export interface WindowCount {
   /** Null when Mirth can't prove that nothing was received. */
@@ -67,23 +69,49 @@ async function unprovenZero(e: WindowEvidence, newest: Date | null): Promise<Unk
 }
 
 /**
+ * Overlapping requests can also make Mirth answer a dated one with a 404 or a
+ * 500 (see `checkedCount`). Its body says only "Not Found" or "Request
+ * failed.", as for a lasting fault, so ask again before failing.
+ */
+export async function askDated<T>(ask: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ask();
+    } catch (err) {
+      const { status } = err as Partial<ApiError>;
+      if (attempt === DATED_ATTEMPTS || (status !== 404 && status !== 500)) throw err;
+    }
+  }
+}
+
+/** `newest` is what a zero was checked against; null when nothing is stored, and not read for any other count. */
+export type CheckedCount = { contradicted: true } | { contradicted: false; count: number | null; newest: Date | null };
+
+/**
  * Mirth 4.5.2 parses every request's dates with one shared SimpleDateFormat,
  * which isn't thread-safe: when requests overlap, from any client, it can
  * answer 0 for a channel with messages. So a zero also has to agree with the
- * newest stored message, which is read without a date.
+ * newest message the count covers, which is read without a date. Never overlap
+ * two calls.
  */
+export async function checkedCount({ count, newestReceived, since }: Pick<WindowEvidence, 'count' | 'newestReceived' | 'since'>): Promise<CheckedCount> {
+  for (let attempt = 0; attempt < DATED_ATTEMPTS; attempt++) {
+    const counted = await askDated(count);
+    if (counted !== 0) return { contradicted: false, count: counted, newest: null };
+    const newest = await newestReceived();
+    if (newest === null || newest < since) return { contradicted: false, count: 0, newest };
+  }
+  return { contradicted: true };
+}
+
 export async function windowCount(e: WindowEvidence): Promise<WindowCount> {
   const unknown = (unknownReason: UnknownReason): WindowCount => ({ receivedInWindow: null, unknownReason, neverDeployed: false });
-  for (let attempt = 0; attempt < COUNT_ATTEMPTS; attempt++) {
-    const count = await e.count();
-    if (count === null) return { receivedInWindow: 0, unknownReason: null, neverDeployed: true };
-    if (count > 0) return { receivedInWindow: count, unknownReason: null, neverDeployed: false };
-    const newest = await e.newestReceived();
-    if (newest && newest >= e.since) continue;
-    const reason = await unprovenZero(e, newest);
-    return reason ? unknown(reason) : { receivedInWindow: 0, unknownReason: null, neverDeployed: false };
-  }
-  return unknown('count-contradicted');
+  const checked = await checkedCount(e);
+  if (checked.contradicted) return unknown('count-contradicted');
+  const { count, newest } = checked;
+  if (count === null) return { receivedInWindow: 0, unknownReason: null, neverDeployed: true };
+  const reason = count === 0 ? await unprovenZero(e, newest) : null;
+  return reason ? unknown(reason) : { receivedInWindow: count, unknownReason: null, neverDeployed: false };
 }
 
 /** `properties.messageStorageMode` of a channel from GET /channels/{id}. */

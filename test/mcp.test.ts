@@ -288,6 +288,7 @@ describe('boundaries', () => {
     const nack = 'NACK sent from receiver. (Error)\nACC-RECEIVER-TEXT\n\nMSH|^~\\&|RECV|FAC|SEND|FAC|20260101000000||ACK|1|P|2.3\rMSA|AE|1|ACC-RECEIVER-TEXT';
     handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
     handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
+    handlers.push((r) => (r.path === '/api/channels/c2/messages' ? { status: 200, body: { list: null } } : undefined));
     const connectorMessage = { metaDataId: 1, connectorName: 'To PACS', status: 'ERROR', processingErrorContent: { content: nack } };
     const body = { list: { message: { messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } } } };
     handlers.push((r) => (r.path === '/api/channels/c1/messages' ? { status: 200, body } : undefined));
@@ -309,6 +310,7 @@ describe('boundaries', () => {
     const response = (message: string, statusMessage: string) => ({ content: `<response><status>ERROR</status><message>${message}</message><error></error><statusMessage>${statusMessage}</statusMessage></response>` });
     handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 1 } } : undefined));
     handlers.push((r) => (r.path === '/api/channels/c2/messages/count' ? { status: 200, body: { long: 0 } } : undefined));
+    handlers.push((r) => (r.path === '/api/channels/c2/messages' ? { status: 200, body: { list: null } } : undefined));
     const entry = [
       { int: 1, connectorMessage: { metaDataId: 1, connectorName: 'D1', status: 'ERROR', response: response('ACC-REASON-ONE', '') } },
       { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'D2', status: 'ERROR', response: response('ACC-DATA-TWO', 'status two') } },

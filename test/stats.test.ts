@@ -49,6 +49,18 @@ describe('windowCount', () => {
     it(name, async () => expect(await windowCount(evidence(...args).e)).toEqual(expected));
   }
 
+  it('asks again when a count fails as an overlapping request makes it fail, and not for another failure', async () => {
+    const failing = (status: number, times: number) => {
+      const { e, asked } = evidence([4]);
+      return { asked, result: windowCount({ ...e, count: () => (asked.count < times ? (asked.count++, Promise.reject(Object.assign(new Error('failed'), { status }))) : e.count()) }) };
+    };
+    for (const status of [404, 500]) expect(await failing(status, 4).result).toEqual(proven(4));
+    const lasting = failing(500, Infinity), refused = failing(403, 1);
+    await expect(lasting.result).rejects.toMatchObject({ status: 500 });
+    await expect(refused.result).rejects.toMatchObject({ status: 403 });
+    expect([lasting.asked.count, refused.asked.count]).toEqual([5, 1]);
+  });
+
   it('reads the newest message and the storage mode only when the count is 0', async () => {
     const busy = evidence([2]), never = evidence([null]), quiet = evidence([0]);
     for (const { e } of [busy, never, quiet]) await windowCount(e);
