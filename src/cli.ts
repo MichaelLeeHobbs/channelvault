@@ -800,7 +800,8 @@ function committableSecrets(root: string, envFile: string): string[] {
   const envInTree = top !== undefined && envTop !== undefined && samePath(path.resolve(top), path.resolve(envTop));
   const history = path.join(root, '.secrets');
   const secretFiles = !existsSync(history) ? [] : statSync(history).isDirectory() ? readdirSync(history).map((name) => path.join(history, name)) : [history];
-  const wouldCommit = new Set(committable(top ?? nearestExisting(root), [...(envInTree ? [envFile] : []), ...secretFiles]));
+  // Not git's `top`: its spelling of the folder (long names, `/`) can differ from these paths', so a path relative to it can leave the repository.
+  const wouldCommit = new Set(committable(nearestExisting(root), [...(envInTree ? [envFile] : []), ...secretFiles]));
   if (wouldCommit.has(envFile)) out.push(envFile);
   if (secretFiles.some((file) => wouldCommit.has(file))) out.push(`${history}${path.sep}`);
   return out;
