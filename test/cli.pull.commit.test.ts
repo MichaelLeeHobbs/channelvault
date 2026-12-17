@@ -55,6 +55,7 @@ beforeAll(async () => {
     '[commit]', 'gpgsign = false',
     // The developer's own hooks must not run in tests.
     '[core]', 'autocrlf = false', 'hooksPath = .hooks',
+    // Background maintenance could change a repository while it is copied or deleted.
     '[maintenance]', 'auto = false', '',
   ].join('\n'));
   await writeFile(path.join(repo, 'notes.txt'), 'one\n');
@@ -64,12 +65,14 @@ beforeAll(async () => {
   workIn(path.join(templates, 'pulled'));
   pulledRepo = repo;
   await cp(newRepo, pulledRepo, { recursive: true });
-  // Committed by hand: --commit starts almost 20 more git processes, and vitest allows a hook only 10 s.
+  // Committed by hand: --commit starts almost 20 more git processes.
   const r = await runCli(['pull', tree, '--no-https'], env);
   expect(r.status, r.stderr).toBe(0);
   expect(git('add', 'mirth').status).toBe(0);
   expect(git('commit', '-q', '-m', 'pull').status).toBe(0);
-});
+  // afterEach deletes `dir`, which must never be a template.
+  dir = '';
+}, 20_000); // a test's limit: the default 10 s is less than this takes on a runner as slow as issue #80's
 afterAll(async () => {
   await mirth?.close();
   if (templates) await rm(templates, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
