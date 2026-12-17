@@ -346,10 +346,10 @@ describe('logs errors', () => {
     const HOUR = 3_600_000;
     /** When each channel's errored messages were received, oldest first. */
     let stored: Record<string, number[]>;
-    let falseZeros: number, emptyPages: number, failures: number, overlapped: boolean;
+    let falseZeros: number, emptyPages: number, failures: number, failedPages: number, overlapped: boolean;
     beforeEach(() => {
       stored = { c1: [Date.now() - 2 * HOUR, Date.now() - HOUR], c2: [Date.now() - 48 * HOUR], c3: [] };
-      falseZeros = emptyPages = failures = 0;
+      falseZeros = emptyPages = failures = failedPages = 0;
       overlapped = false;
       let dated = 0;
       handlers.unshift(async (r) => {
@@ -364,6 +364,7 @@ describe('logs errors', () => {
           received = received.filter(m => m.time >= Date.parse(r.query.startDate!));
         }
         if (count) return { status: 200, body: { long: falseZeros-- > 0 ? 0 : received.length } };
+        if (r.query.startDate !== undefined && failedPages-- > 0) return { status: 500, body: { message: 'Request failed.' } };
         if (r.query.startDate !== undefined && emptyPages-- > 0) return { status: 200, body: { list: null } };
         const page = received.reverse().slice(Number(r.query.offset), Number(r.query.offset) + Number(r.query.limit));
         const message = page.map(m => ({ messageId: m.messageId, receivedDate: { time: m.time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
@@ -421,8 +422,9 @@ describe('logs errors', () => {
       expect(r.stdout).not.toContain('no errored messages');
     });
 
-    it('asks again for a page of errored messages that comes back empty', async () => {
+    it('asks again for a page of errored messages that comes back empty or fails', async () => {
       emptyPages = 2;
+      failedPages = 2;
       expect(shown(await errors('--channel', 'ADT Router'))).toEqual([['ADT Router', 2, [1, 2]]]);
     });
   });

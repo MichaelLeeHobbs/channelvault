@@ -16,7 +16,7 @@ const UNKNOWN_TEXT: Record<UnknownReason, string> = {
 const COUNTABLE_MODES: ReadonlySet<string> = new Set(['DEVELOPMENT', 'PRODUCTION', 'RAW', 'METADATA']);
 
 const DAY_MS = 86_400_000;
-/** How often a dated request is sent before an answer that `checkedCount` distrusts is believed. */
+/** Most times a dated request is sent before giving up on it: see `checkedCount`. */
 export const DATED_ATTEMPTS = 5;
 
 export interface WindowCount {

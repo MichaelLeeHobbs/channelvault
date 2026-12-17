@@ -2473,7 +2473,7 @@ async function stats(dir: string | undefined, flags: StatsFlags): Promise<void> 
       ? (await channelsOnServer(client, flags.channel, names)).map(c => statuses.get(c.id)!)
       : [...statuses.values()].sort((a, b) => a.channelName.localeCompare(b.channelName));
     const rows: StatsRow[] = [];
-    // One channel at a time: overlapping counts can each get a wrong answer (see windowCount).
+    // One channel at a time: overlapping counts can each get a wrong answer (see checkedCount).
     for (const status of selected) {
       const window = since && await windowCount({
         count: () => client.countMessages(status.channelId, { since }),

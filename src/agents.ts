@@ -116,7 +116,7 @@ export function agentsSection({ tree, command, version }: SectionInput): string 
     '- **Only when the person asks for exactly that:** `pull` (it replaces the tree, uncommitted edits included), `backup`, `--force`, `--allow-deletes`, `--ignore-origin`, `--no-backup`, `--whole-server` and `--overwrite-config-map`.',
     '- **Leave to the person:** `restore`, `adopt`, `implode` and every `profile` command but `list` and `check`.',
     '- **MCP.** When the `channelvault` MCP server is connected, use its tools rather than the shell: `status`, `diff`, `push_plan`, `channel_plan`, `stats` and the `logs_*` tools read. `push` and `channel_state` follow the same rule as above, with the `planHash` and the `profile` the person named; `backup` takes only `profile`.',
-    `- **After a deploy**, check with \`${cv} logs errors ${arg} --since 30m --json\` and \`${cv} logs server ${arg} --level WARN --json\`. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.`,
+    `- **After a deploy**, check with \`${cv} logs errors ${arg} --since 30m --json\` and \`${cv} logs server ${arg} --level WARN --json\`. A channel in the \`unknown\` list of \`logs errors\` may have errors Mirth didn't count: run it again. Log and error text can quote patient data: summarise what failed, and don't copy the text into files, commits or messages.`,
     '- **Errors** read `error: [code] message`. When the guide\'s table says a person fixes that code, stop and tell them, quoting the message.',
     end(AGENTS_SECTION),
     '',
