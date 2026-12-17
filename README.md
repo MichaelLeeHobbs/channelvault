@@ -125,7 +125,7 @@ npx --no channelvault -- --version
 ```
 
 - If it prints an npm `404` or an error that the package isn't found, nothing is installed where npx looks: install it as above.
-- If it prints a version below 0.3.0-rc.11, that copy has no `mcp` command, and the server exits at once. Install with `@next`; `npm install @ubercode/channelvault@next` without it gets 0.2.1 until 0.3.0 is final.
+- If it prints a version below 0.3.0-rc.11, that copy has no `mcp` command, and the server exits at once. Install `@ubercode/channelvault@next`; without `@next`, npm installs 0.2.1 until 0.3.0 is final.
 - A copy installed in the project wins over a newer global one. If the version printed is older than the one you installed globally, update or remove the project's copy.
 - If the version is fine, run `npx --no channelvault mcp <root>` in a terminal: the server's banner, or the reason it refused to start (a root folder that doesn't exist, say), goes to stderr.
 
