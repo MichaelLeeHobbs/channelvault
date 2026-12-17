@@ -1,7 +1,9 @@
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
   <img alt="channelvault: push Mirth Connect code from your editor to the server. It shows the plan, backs up, sends only what changed and redeploys, for you or for your AI agent over MCP. Used with a production Mirth 4.5.0 server that handles about 200,000 messages a day (the maintainer's team, December 2026). A command-line tool and MCP server, MIT licensed, for Node 20.18.1 or later. The example runs channelvault push ./mirth --profile prod --deploy: it lists one channel to update and redeploy, ADT Inbound Router, asks Continue, backs up the server to a dated file in ~/.channelvault/backups, and reports pushed 1 change and deployed 1 of 1 channel. Then channelvault diff ./mirth reports no differences: the working tree matches the server." src="docs/assets/banner-light.svg" width="100%">
 </picture>
+</p>
 
 AI will happily write your Mirth code. Then what? It's still on your laptop.
 
@@ -30,10 +32,12 @@ Your AI agent gets the same steps as tools, through the built-in [MCP server](#m
 
 ## Does it work?
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stats-dark.svg">
   <img alt="Three numbers. About 200,000 messages a day go through the production Mirth 4.5.0 server the maintainer's team pulls from and pushes to, December 2026. 36 of 36 public Mirth exports, from nine open-source projects and Mirth 3.0 to OIE 4.6, survive a round trip exactly. 39 secrets were moved out of the files and into .env in the first trial on a real configuration of 40 channels, September 2026." src="docs/assets/stats-light.svg" width="100%">
 </picture>
+</p>
 
 - **In production.** The maintainer's team uses channelvault today (December 2026) to pull from and push to a production Mirth 4.5.0 server that handles about 200,000 messages a day. That is the server's traffic: channelvault changes its configuration and doesn't process messages.
 - **You can check this one.** 36 public exports from nine open-source projects, Mirth 3.0 to OIE 4.6, come back equal after being split into files and put together again. They are in [test/fixtures/third-party](test/fixtures/third-party), and `test/third-party-corpus.test.ts` runs them.
@@ -49,9 +53,9 @@ Your AI agent gets the same steps as tools, through the built-in [MCP server](#m
 | Edit | your editor, or your agent | Change a file, and commit it like any other code |
 | Compare | `channelvault diff ./mirth` | Shows what differs from the server |
 | Plan | `channelvault push ./mirth --plan-only` | Shows what a push would change and what would stop it; changes nothing |
-| Push | `channelvault push ./mirth --profile prod --deploy` | Asks, backs up the server, checks that nobody else changed those resources, sends only what changed, then redeploys |
+| Push | `channelvault push ./mirth --profile prod` | Asks, backs up the server, checks that nobody else changed those resources, then sends only what changed; add `--deploy` to redeploy too |
 | Check | `channelvault logs errors ./mirth --since 1h` | Errored messages per channel, error text only |
-| Undo | the `channelvault restore …` line the push printed | Puts the whole server's saved configuration back as it was before the push |
+| Undo | the `restore` command the push printed | Puts the whole server's saved configuration back as it was before the push |
 
 ## Install
 
@@ -620,7 +624,7 @@ channelvault init-vscode ./mirth --force              # replace the tasks, e.g. 
 
 ### Round-trip fidelity
 
-The exploded tree is a projection, not a re-derivation: config is stored verbatim and code is patched back at its exact location. Unknown elements, attributes, plugin step types, comments and interleaved sibling order all survive. The contract lives in the tests:
+The exploded tree is a projection, not a re-derivation: config is stored verbatim and code is patched back at its exact location. Unknown elements, attributes, plugin step types, comments and interleaved sibling order all survive. The contract lives in the tests.
 
 <details>
 <summary>The tests that hold it to that</summary>
