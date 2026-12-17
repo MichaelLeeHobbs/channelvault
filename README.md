@@ -590,9 +590,9 @@ channelvault stats --profile prod --channel "ADT Router" --since 7d --json
 <details>
 <summary>What each count means, and when a window count is unknown</summary>
 
-- The first line of counts is **since the statistics were last cleared** (anyone can clear them in the Administrator), and `queued` is what is waiting now. The **lifetime** line is not reset by a clear. Both are Mirth's own counters, kept while a channel is undeployed or disabled.
+- The first line of counts is **since the statistics were last cleared** (anyone can clear them in the Administrator), and `queued` is what is waiting now. Clearing a channel's statistics leaves the **lifetime** line alone, but *Clear All Statistics* in the server settings resets that too. Both are Mirth's own counters, kept while a channel is undeployed or disabled.
 - `--since` takes a duration (`30m`, `1h`, `30d`) or an ISO 8601 date or date-time, and counts the messages still stored that the channel received since then. Mirth's counters can't be split by time, so this is a separate count and can differ from them. If metadata is pruned sooner than the window starts, a count above zero is the least it can have been.
-- A window zero means **no stored messages received in the window**: when only some of a channel's messages were removed by hand, or its metadata is pruned, a removal can't be detected. A channel that was never deployed is a certain zero and says so.
+- A window zero means **no stored messages received in the window**: if someone removed messages by hand, that shows only as `store-emptied` below. It doesn't show when some messages are left, when the channel's metadata is pruned (a channel idle for longer than its prune period looks the same), or after *Clear All Statistics*. A channel that was never deployed is a certain zero and says so.
 - A window count is unknown (`receivedInWindow: null`) with one of these reasons:
   - `storage-disabled`: the channel's message storage is disabled, so there is nothing to count.
   - `pruned-in-window`: the channel's metadata is pruned sooner than the window starts. Use a shorter window.
@@ -603,6 +603,7 @@ channelvault stats --profile prod --channel "ADT Router" --since 7d --json
 - Storage and pruning settings are read as they are now. If they were changed during the window, a zero can't show it.
 - `--channel` takes an exact name or id and can be repeated. `--zero-only` needs `--since` (`[flag-conflict]` otherwise) and lists the zeros, then the unknown channels.
 - Channels are counted one at a time, because Mirth 4.5.2 can answer overlapping counts wrongly, so a window over hundreds of channels takes a while.
+- Mirth leaves an undeployed channel it can't load, for example one whose connector plugin is missing, out of its list, so `stats` doesn't show it either.
 
 </details>
 

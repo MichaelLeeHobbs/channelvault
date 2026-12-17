@@ -129,6 +129,9 @@ describe('stats', () => {
     expect(overlapped, 'overlapping counts make Mirth 4.5.2 answer 0 for channels that have messages').toBe(false);
     const counts = mirth.requests.filter(r => r.path.endsWith('/messages/count'));
     expect(counts.every(r => r.query.status === undefined && r.query.startDate === doc.since!.replace('Z', '+0000'))).toBe(true);
+    const newest = mirth.requests.filter(r => r.path.endsWith('/messages'));
+    expect(newest.length).toBeGreaterThan(0);
+    expect(newest.every(r => r.query.includeContent === 'false' && r.query.limit === '1'), 'asks for one message and never its content').toBe(true);
     expect(requested(/^\/api\/channels\/(?!statuses)[^/]+$/).sort(), 'channels whose storage mode was read').toEqual(['dark', 'emptied', 'off', 'pruned', 'quiet']);
   });
 
@@ -144,6 +147,11 @@ describe('stats', () => {
     expect(doc.unknown!.map(c => [c.channelName, c.receivedInWindow])).toEqual([['Emptied', null], ['Pruned', null], ['Stale', null], ['Storage Off', null]]);
     const text = await run('--since', '7d', '--zero-only');
     expect(text.stdout).toMatch(/^no stored messages received since .*: 3 of 10 channel\(s\)\n {2}Never .*\n {2}Quiet .*\n {2}Undeployed .*\nunknown.*\n {2}Emptied .*\n {2}Pruned .*\n {2}Stale .*\n {2}Storage Off /);
+  });
+
+  it('labels the counts since the last clear, the lifetime counts and the window in text', async () => {
+    expect((await run('--since', '7d', '--channel', 'Busy')).stdout).toMatch(
+      /^window: since .* \(7d\)\nBusy \(STARTED\)\n {2}since statistics were last cleared: 5 received, .*\n {2}lifetime: 50 received, .*\n {2}2 message\(s\) received in the window\n$/);
   });
 
   it('refuses --zero-only without --since, before connecting', async () => {
@@ -165,12 +173,13 @@ describe('stats', () => {
     expect((await run('--channel', 'Nope')).stderr).toContain('[channel-unknown]');
   });
 
-  it("redacts a secret in a channel's name, and leaves a state that happens to equal one", async () => {
+  it("redacts a secret in a channel's or connector's name, and leaves a state that happens to equal one", async () => {
     const envFile = path.join(dir, '.env');
-    await writeFile(envFile, 'A=db-pass-from-env\nB=STARTED\n');
+    await writeFile(envFile, 'A=db-pass-from-env\nB=STARTED\nC=Source\n');
     channels = [{ id: 'x', name: 'Feed db-pass-from-env' }];
     const doc = await json('--dotenv', envFile);
     expect(doc.channels[0]).toMatchObject({ state: 'STARTED', deployed: true });
     expect(doc.channels[0]!.channelName).not.toContain('db-pass-from-env');
+    expect((doc.channels[0]!.connectors as { name: string }[])[0]!.name).not.toContain('Source');
   });
 });
