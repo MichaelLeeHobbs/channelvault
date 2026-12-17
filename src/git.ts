@@ -26,9 +26,20 @@ export function nearestExisting(p: string): string {
  */
 export function gitWouldCommit(file: string): boolean {
   const target = path.resolve(file);
-  const dir = nearestExisting(path.dirname(target));
-  const r = spawnSync('git', ['check-ignore', '-q', path.relative(dir, target).split(path.sep).join('/')], { cwd: dir });
-  return r.status === 1;
+  return committable(nearestExisting(path.dirname(target)), [target]).length === 1;
+}
+
+/** `gitWouldCommit` for each of `files`, in one git process when they are all in `cwd`'s work tree. */
+export function committable(cwd: string, files: string[]): string[] {
+  if (files.length === 0) return [];
+  const rel = files.map((file) => path.relative(cwd, path.resolve(file)).split(path.sep).join('/'));
+  const r = spawnSync('git', ['check-ignore', '--stdin', '-z'], { cwd, encoding: 'utf8', input: rel.map((p) => `${p}\0`).join('') });
+  if (r.status === 0 || r.status === 1) {
+    const ignored = new Set(r.stdout.split('\0'));
+    return files.filter((_, i) => !ignored.has(rel[i]!));
+  }
+  // One path git can't answer for (in another repository, beyond a link) fails them all; ask about each from its own folder.
+  return files.length > 1 ? files.filter((file) => gitWouldCommit(file)) : [];
 }
 
 /** The work tree's top folder as git prints it, and `dir`'s path below it (`''` or ending in `/`); null outside a work tree. */

@@ -26,7 +26,7 @@ import { Command, CommanderError, Option } from 'commander';
 import { createExplodeEngine } from './explode/index.js';
 import { withSortedSets } from './unordered.js';
 import { XmlConfigAdapter } from './xml/index.js';
-import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type MirthClientExt } from './client/index.js';
+import type { MirthClientExt } from './client/index.js';
 import type { ErroredMessage, ServerLogItem } from './client/logs.js';
 import {
   atLeast, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, formatUnknownErrors, LEVELS,
@@ -38,7 +38,7 @@ import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
   readCredentials, ReasonError, removeCredential, saveProfiles, setCredential, type Profile, type Profiles,
 } from './profiles.js';
-import { changedPaths, commitPaths, describeTreeChange, gitVersion, gitWouldCommit, ignoredPaths, MIN_GIT, nearestExisting, workTree } from './git.js';
+import { changedPaths, commitPaths, committable, describeTreeChange, gitVersion, gitWouldCommit, ignoredPaths, MIN_GIT, nearestExisting, workTree } from './git.js';
 import { canonical, isWithin, resolvedPath, samePath } from './paths.js';
 import {
   adoptTarget,
@@ -187,6 +187,9 @@ function targetOf(conn: Connection): string {
   return conn.profile ? `${urlOf(conn)} (profile ${conn.profile})` : urlOf(conn);
 }
 
+// Loaded on first use: undici and tough-cookie are most of what a command that never talks to a server would load (issue #87).
+const mirthClient = () => import('./client/index.js');
+
 /**
  * Log in, verify which installation answered, and print where the command is
  * going (stderr; under --json it goes into the document instead).
@@ -196,7 +199,7 @@ async function withClient<T>(
   fn: (client: MirthClientExt, serverId: string) => Promise<T>,
   opts: { envFile?: string; quiet?: boolean } = {},
 ): Promise<T> {
-  const client = createMirthClient(clientConfigOf(conn));
+  const client = (await mirthClient()).createMirthClient(clientConfigOf(conn));
   try {
     await client.login();
     const serverId = await client.getServerId();
@@ -756,7 +759,7 @@ function commitPreflight(root: string, flags: CommitFlags): void {
   if (version && (version[0] < MIN_GIT[0] || (version[0] === MIN_GIT[0] && version[1] < MIN_GIT[1]))) {
     fail(`--commit needs git ${MIN_GIT.join('.')} or later; this is git ${version.join('.')}. Nothing was written`, 'git-too-old');
   }
-  if (!workTree(root)) fail(`${root} is not inside a git work tree; --commit creates no repository: run \`git init\` first, or drop --commit`, 'not-a-repo');
+  if (!workTreeOf(root)) fail(`${root} is not inside a git work tree; --commit creates no repository: run \`git init\` first, or drop --commit`, 'not-a-repo');
   const cwd = nearestExisting(root);
   const specs = COMMITTED_WRITES.map((item) => path.relative(cwd, path.join(root, item)).split(path.sep).join('/'));
   const dirty = changedPaths(cwd, specs) ?? fail(`git status failed in ${cwd}`, 'not-a-repo');
@@ -764,8 +767,23 @@ function commitPreflight(root: string, flags: CommitFlags): void {
     fail(`uncommitted changes where this command writes, which --commit would put in its commit (paths from the repository root): ${listed(dirty)}; ` +
       'commit, stash or discard them first. Nothing was written', 'tree-dirty');
   }
-  const ignored = [...ignoredPaths(cwd, specs), ...COMMITTED_WRITES.filter((item) => !gitWouldCommit(path.join(root, item))).map((item) => path.join(root, item))];
+  const targets = COMMITTED_WRITES.map((item) => path.join(root, item));
+  const wouldCommit = new Set(committable(cwd, targets));
+  const ignored = [...ignoredPaths(cwd, specs), ...targets.filter((target) => !wouldCommit.has(target))];
   if (ignored.length > 0) assertNotIgnored(ignored, false);
+}
+
+const workTrees = new Map<string, ReturnType<typeof workTree>>();
+
+/** `workTree`, asked once per folder: nothing a command does moves a work tree, and each answer costs a git process (issue #86). */
+function workTreeOf(dir: string): ReturnType<typeof workTree> {
+  const key = path.resolve(dir);
+  let found = workTrees.get(key);
+  if (found === undefined) {
+    found = workTree(key);
+    workTrees.set(key, found);
+  }
+  return found;
 }
 
 /** An ignored tree path would never be committed, so drift there would go unrecorded while the job reports no change. */
@@ -777,12 +795,14 @@ function assertNotIgnored(ignored: string[], after: boolean): never {
 /** The env file and secret history, where git would commit them to the tree's repository. */
 function committableSecrets(root: string, envFile: string): string[] {
   const out: string[] = [];
-  const top = workTree(root)?.top;
-  const envTop = existsSync(envFile) ? workTree(path.dirname(envFile))?.top : undefined;
-  if (top && envTop && samePath(path.resolve(top), path.resolve(envTop)) && gitWouldCommit(envFile)) out.push(envFile);
+  const top = workTreeOf(root)?.top;
+  const envTop = existsSync(envFile) ? workTreeOf(path.dirname(envFile))?.top : undefined;
+  const envInTree = top !== undefined && envTop !== undefined && samePath(path.resolve(top), path.resolve(envTop));
   const history = path.join(root, '.secrets');
   const secretFiles = !existsSync(history) ? [] : statSync(history).isDirectory() ? readdirSync(history).map((name) => path.join(history, name)) : [history];
-  if (secretFiles.some((file) => gitWouldCommit(file))) out.push(`${history}${path.sep}`);
+  const wouldCommit = new Set(committable(top ?? nearestExisting(root), [...(envInTree ? [envFile] : []), ...secretFiles]));
+  if (wouldCommit.has(envFile)) out.push(envFile);
+  if (secretFiles.some((file) => wouldCommit.has(file))) out.push(`${history}${path.sep}`);
   return out;
 }
 
@@ -796,7 +816,7 @@ function assertSecretsIgnored(root: string, envFile: string, after: boolean): vo
 /** Commit the tree's changed paths; null when nothing changed. A hook or signing failure leaves the files written and staged. */
 function commitTree(root: string, envFile: string, flags: CommitFlags, verb: string, source: string): TreeCommit | null {
   assertSecretsIgnored(root, envFile, true);
-  const repo = workTree(root) ?? fail(`${root} is no longer inside a git work tree; the tree was written but not committed`, 'not-a-repo');
+  const repo = workTreeOf(root) ?? fail(`${root} is not inside a git work tree; the tree was written but not committed`, 'not-a-repo');
   const ignored = ignoredPaths(root, COMMITTED_WRITES);
   if (ignored.length > 0) assertNotIgnored(ignored, true);
   const paths = changedPaths(root, COMMITTED_WRITES) ?? fail('git status failed; the tree was written but not committed', 'commit-failed');
@@ -2972,7 +2992,7 @@ profileCommand.command('add')
     const conn = connectionOfProfile(name, profile, '');
     process.stdout.write(`Add profile ${name}: ${urlOf(conn)} as ${profile.user}\n`);
     if (conn.https && !conn.insecure) {
-      const presented = await presentedFingerprint(profile.host, port);
+      const presented = await (await mirthClient()).presentedFingerprint(profile.host, port);
       if (profile.tlsFingerprint && presented !== profile.tlsFingerprint) {
         fail(`the server presents certificate SHA-256 ${formatFingerprint(presented)}, not the --tls-fingerprint given; nothing was saved`, 'tls-pin-mismatch');
       }
@@ -3132,7 +3152,7 @@ profileCommand.command('repin')
     if (profile.https === false || profile.insecure) fail(`profile ${name} does not check certificates, so there is nothing to pin`, 'profile-invalid');
     const password = (await readCredentials())[name];
     if (password === undefined) fail(`profile ${name} has no password yet; run \`channelvault profile set-password ${name}\` first`, 'no-password');
-    const presented = await presentedFingerprint(profile.host, profile.port);
+    const presented = await (await mirthClient()).presentedFingerprint(profile.host, profile.port);
     if (presented === profile.tlsFingerprint) {
       process.stdout.write(`profile ${name} already pins the certificate ${profile.host}:${profile.port} presents\n`);
       return;
@@ -3193,8 +3213,8 @@ async function certificateHint(code: string): Promise<string | undefined> {
       ? `if the administrator replaced the certificate, check its new fingerprint with them and run \`channelvault profile repin ${conn.profile}\` at a terminal`
       : 'if the administrator replaced the certificate, check its new fingerprint with them and update --tls-fingerprint (or MIRTH_TLS_FINGERPRINT)';
   }
-  if (!UNTRUSTED_CERT_CODES.has(code)) return undefined;
-  const presented = conn ? await presentedFingerprint(conn.host, conn.port, 5_000).catch(() => undefined) : undefined;
+  if (!(await mirthClient()).UNTRUSTED_CERT_CODES.has(code)) return undefined;
+  const presented = conn ? await (await mirthClient()).presentedFingerprint(conn.host, conn.port, 5_000).catch(() => undefined) : undefined;
   const pin = presented ? ` It presents SHA-256 ${formatFingerprint(presented)}.` : '';
   const loopback = conn ? isLoopback(conn.host) : false;
   return `the server's TLS certificate is not trusted (Mirth's default certificate is self-signed).${pin} ` +

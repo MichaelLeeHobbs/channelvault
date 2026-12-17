@@ -7,6 +7,7 @@ export default defineConfig({
   clean: true,
   dts: { entry: 'src/index.ts' },
   sourcemap: true,
-  splitting: false,
+  // The MCP server and the Mirth client are imported only when a command needs them; splitting keeps them out of every start (issue #87).
+  splitting: true,
   shims: true,
 });
