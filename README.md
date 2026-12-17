@@ -117,7 +117,7 @@ claude mcp add --scope project channelvault -- npx --no channelvault mcp
 Use `channelvault` as the command instead of `npx` when it is installed globally. On Windows, use `npx.cmd` or `channelvault.cmd` if the client can't find the command.
 
 <details>
-<summary>The 14 tools, and the command each one runs</summary>
+<summary>The 15 tools, and the command each one runs</summary>
 
 | Tool | Does | Command |
 | --- | --- | --- |
@@ -128,6 +128,7 @@ Use `channelvault` as the command instead of `npx` when it is installed globally
 | `push_plan` | plan a push and return its `planHash`; changes nothing | `push --plan-only --json` |
 | `channel_plan` | plan a pause, resume, stop or start and return its `planHash`; changes nothing | `channel <action> --plan-only --json` |
 | `logs_server`, `logs_connections`, `logs_events`, `logs_errors` | read the logs and channel errors | `logs <kind> --json` |
+| `stats` | message counts per channel, and which channels received nothing in a window | `stats --json` |
 | `push` | **write**: push the plan `push_plan` returned | `push --yes --json --expect-plan` |
 | `channel_state` | **write**: change channel states as `channel_plan` showed | `channel <action> --yes --json --expect-plan` |
 | `backup` | **write**: save a new backup (rotation deletes old ones); returns its path only | `backup --json` |
@@ -186,6 +187,7 @@ Every command has `--help`, with its flags, examples and a link back to its sect
 | `channelvault restore [file]` | backup -> live server (default: newest of this server) |
 | `channelvault channel pause\|resume\|stop\|start <dir> <channel...>` | runtime state ([Channel runtime state](#channel-runtime-state)) |
 | `channelvault logs server\|connections\|events\|errors [dir]` | read logs and channel errors ([Logs](#logs)) |
+| `channelvault stats [dir]` | message counts per channel, and which channels still get traffic ([Stats](#stats)) |
 | `channelvault profile list\|add\|set\|set-password\|remove\|check\|repin` | saved connections ([Connection profiles](#connection-profiles)) |
 | `channelvault explode <backup.xml> <dir>` | XML -> tree |
 | `channelvault implode <dir> <backup.xml>` | tree -> XML |
@@ -219,7 +221,7 @@ It runs `git diff`, so git must be on your PATH.
 <details>
 <summary>Every <code>--json</code> document, field by field</summary>
 
-For scripts, CI and AI agents, `pull`, `explode`, `status`, `diff`, `push`, `channel <action>`, `backup` and the `logs` commands take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code. A real `push` or `channel` write with `--json` needs `--yes` (`[flag-conflict]` otherwise, since a prompt would mix with the document), and the lines it prints for people (the plan, the backup and its undo command, progress) go to stderr instead, so stdout holds only the document. If the write fails part-way there is no document: the error and those stderr lines say what was done.
+For scripts, CI and AI agents, `pull`, `explode`, `status`, `diff`, `push`, `channel <action>`, `backup`, `stats` and the `logs` commands take `--json` and print one JSON document on stdout; errors still go to stderr with the usual exit code. A real `push` or `channel` write with `--json` needs `--yes` (`[flag-conflict]` otherwise, since a prompt would mix with the document), and the lines it prints for people (the plan, the backup and its undo command, progress) go to stderr instead, so stdout holds only the document. If the write fails part-way there is no document: the error and those stderr lines say what was done.
 
 - `pull --json`: `{ serverId, connection, root, channels, codeTemplates, extracted, secretsStored, envBackup, notes, commit }`, where `extracted` counts secrets moved out of values, `secretsStored` the values written to the env file, `envBackup` the previous env file's copy (or null), and `commit` the `--commit` commit's id (null without `--commit` or when nothing changed). `explode --json` prints the same with `source` instead of `serverId` and `connection`.
 - `status --json`: `{ root, source, pulledAt, engineVersion, serverId, connection, counts }`. Without connecting, `connection` says which profile a read would use and whether its password is configured (`{ profile, url, user, source, passwordConfigured }`), or why there is none (`{ problem }`).
@@ -570,6 +572,48 @@ channelvault logs events --profile prod --outcome FAILURE --since 1d
 <summary>What is redacted, and what redaction can't catch</summary>
 
 **Redaction, and its limits.** Every printed string, in text and JSON, has the connection password removed whatever its length, and the values in the env file (`--dotenv`, else the tree's or the profile's; values under three characters and `true`/`false` excepted), and with a tree also its placeholder values from the environment. Credentials in recognisable formats (URL credentials, private keys, tokens, `Authorization` headers, JSON or XML password fields) are redacted too, as are credential-named fields (`smtpPassword=…`) and every configuration-map value in the `Type[name=value, …]` text Mirth's audit events print (its settings and configuration-restore events otherwise show them in plain text). Fixed fields (levels, outcomes, statuses, dates, JSON field names) are left as they are. `--grep` runs on the redacted text. This can't catch everything: **log lines and exception text can quote PHI** (a field value in a failed parse) **or a credential in a shape no rule knows**. Review `logs` output before pasting it into a ticket, a chat or an AI tool you don't control.
+
+</details>
+
+### Stats
+
+`stats` shows what each channel has received, filtered, sent and errored, undeployed and disabled channels included. With `--since` it also answers "does this channel still get traffic?", which is the question before disabling or deleting one. It only reads, prints counts and never message content, and takes `[dir]` and the connection options as `logs` does.
+
+```
+channelvault stats ./mirth                                       # every channel's counts
+channelvault stats --profile prod --since 30d --zero-only        # channels that received nothing in 30 days
+channelvault stats --profile prod --channel "ADT Router" --since 7d --json
+```
+
+**A channel is listed as unknown, not as zero, when Mirth can't prove that nothing arrived.** Check those another way before you turn anything off.
+
+<details>
+<summary>What each count means, and when a window count is unknown</summary>
+
+- The first line of counts is **since the statistics were last cleared** (anyone can clear them in the Administrator), and `queued` is what is waiting now. The **lifetime** line is not reset by a clear. Both are Mirth's own counters, kept while a channel is undeployed or disabled.
+- `--since` takes a duration (`30m`, `1h`, `30d`) or an ISO 8601 date or date-time, and counts the messages still stored that the channel received since then. Mirth's counters can't be split by time, so this is a separate count and can differ from them. If metadata is pruned sooner than the window starts, a count above zero is the least it can have been.
+- A window zero means **no stored messages received in the window**: when only some of a channel's messages were removed by hand, or its metadata is pruned, a removal can't be detected. A channel that was never deployed is a certain zero and says so.
+- A window count is unknown (`receivedInWindow: null`) with one of these reasons:
+  - `storage-disabled`: the channel's message storage is disabled, so there is nothing to count.
+  - `pruned-in-window`: the channel's metadata is pruned sooner than the window starts. Use a shorter window.
+  - `not-redeployed`: the channel was saved but not redeployed, so it may be running with another storage mode than the saved one.
+  - `storage-unknown`: the storage mode could not be read.
+  - `store-emptied`: no message is stored at all, though the lifetime count isn't 0 and the channel's metadata is never pruned, so its messages were removed or never stored.
+  - `count-contradicted`: Mirth counted nothing, but its newest stored message is inside the window. Run it again.
+- Storage and pruning settings are read as they are now. If they were changed during the window, a zero can't show it.
+- `--channel` takes an exact name or id and can be repeated. `--zero-only` needs `--since` (`[flag-conflict]` otherwise) and lists the zeros, then the unknown channels.
+- Channels are counted one at a time, because Mirth 4.5.2 can answer overlapping counts wrongly, so a window over hundreds of channels takes a while.
+
+</details>
+
+<details>
+<summary>The <code>--json</code> document</summary>
+
+`{ kind: "stats", target, serverId, connection, since, checked, channels: [{ channelId, channelName, state, deployed, enabled, received, filtered, sent, errored, queued, lifetime: { received, filtered, sent, errored }, connectors, receivedInWindow, unknownReason, neverDeployed }], unknown }`
+
+- `received` to `queued` are since the last clear. `connectors` is `[{ metaDataId, name, state, received, filtered, sent, errored, queued, lifetime }]`. Any count is null when the server sent none.
+- `receivedInWindow`, `unknownReason` and `neverDeployed` are there only with `--since`; `since` is null without it.
+- `checked` is how many channels were looked at. With `--zero-only`, `channels` holds only the zeros and `unknown` the channels Mirth can't tell about, in the same form; without it `unknown` is null.
 
 </details>
 

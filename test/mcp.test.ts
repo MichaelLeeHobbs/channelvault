@@ -95,7 +95,7 @@ describe('tool list', () => {
     const writes = ['backup', 'channel_state', 'push'];
     expect(tools.map((t) => t.name).sort()).toEqual([
       'backup', 'channel_plan', 'channel_state', 'diff', 'logs_connections', 'logs_errors', 'logs_events', 'logs_server',
-      'profile_list', 'push', 'push_plan', 'status', 'tree_channels', 'tree_libraries',
+      'profile_list', 'push', 'push_plan', 'stats', 'status', 'tree_channels', 'tree_libraries',
     ]);
     for (const t of tools) {
       const write = writes.includes(t.name);
@@ -227,6 +227,7 @@ describe('refusals in MCP terms', () => {
       ['channel_plan', { dir: 'tree', profile: 'test', action: 'stop', channels: ['Nope'] }, 'channel-unknown'],
       ['logs_server', { dir: 'tree', limit: 0 }, 'bad-limit'],
       ['logs_events', { dir: 'tree', since: 'yesterday' }, 'bad-since'],
+      ['stats', { dir: 'tree', zeroOnly: true }, 'flag-conflict'],
     ];
     for (const [name, args, code] of calls) {
       const result = await client.callTool({ name, arguments: args }) as CallToolResult;
@@ -236,7 +237,7 @@ describe('refusals in MCP terms', () => {
       expect(text, `${name} ${JSON.stringify(args)}`).not.toMatch(/--[a-z]/);
     }
     expect(deletePlan['wouldStop'], 'wouldStop is shown to MCP callers too').toEqual([expect.not.stringMatching(/--[a-z]/)]);
-  }, 90_000); // 15 CLI runs, over 1 s each on a Windows runner
+  }, 90_000); // 16 CLI runs, over 1 s each on a Windows runner
 });
 
 describe('boundaries', () => {
@@ -329,6 +330,15 @@ describe('boundaries', () => {
     expect(JSON.stringify(shown)).not.toContain('ACC-DATA-TWO');
   });
 
+  it('pass every stats argument to the command', async () => {
+    mirth.deployed.add('c1').add('c2');
+    handlers.push((r) => (r.path === '/api/server/channelMetadata' ? { status: 200, body: { map: null } } : undefined));
+    handlers.push((r) => (r.path === '/api/channels/c1/messages/count' ? { status: 500, raw: 'The following channel IDs do not exist: c1' } : undefined));
+    const data = await call('stats', { profile: 'test', since: '1h', channels: ['Alpha'], zeroOnly: true });
+    expect(data).toMatchObject({ kind: 'stats', checked: 1, unknown: [], channels: [{ channelName: 'Alpha', receivedInWindow: 0, neverDeployed: true }] });
+    expect(data['since']).not.toBeNull();
+  });
+
   it('refuse a log limit over 1000 with the code the CLI uses, [bad-limit]', async () => {
     expect(await failure('logs_server', { dir: 'tree', limit: 1001 })).toMatchObject({ code: 'bad-limit' });
   });
@@ -337,6 +347,7 @@ describe('boundaries', () => {
     handlers.push((r) => (r.path === '/api/extensions/serverlog'
       ? { status: 200, body: { list: { 'com.mirth.connect.plugins.serverlog.ServerLogItem': [{ id: 1, level: 'ERROR', date: '2026-12-01 10:00:00.000 UTC', threadName: 't', category: 'c', lineNumber: 1, message: `login with ${PASSWORD} and ${SECRET}`, throwableInformation: null }] } } }
       : undefined));
+    handlers.push((r) => (r.path === '/api/server/channelMetadata' ? { status: 200, body: { map: null } } : undefined));
     handlers.push((r) => (r.path === '/api/events' ? { status: 500, raw: `failed for ${PASSWORD} / ${SECRET}` } : undefined));
     mirth.deployed.add('c1');
     await edit();
@@ -344,7 +355,7 @@ describe('boundaries', () => {
     const channelPlan = await call('channel_plan', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'] });
     const calls: Array<[string, Record<string, unknown>]> = [
       ['status', { dir: 'tree' }], ['diff', { dir: 'tree' }], ['profile_list', {}], ['tree_channels', { dir: 'tree' }], ['tree_libraries', { dir: 'tree' }],
-      ['logs_server', { dir: 'tree' }], ['logs_connections', { dir: 'tree' }], ['logs_events', { dir: 'tree' }], ['logs_errors', { dir: 'tree' }],
+      ['logs_server', { dir: 'tree' }], ['logs_connections', { dir: 'tree' }], ['logs_events', { dir: 'tree' }], ['logs_errors', { dir: 'tree' }], ['stats', { dir: 'tree' }],
       ['push_plan', { dir: 'tree', profile: 'test', deploy: true }], ['push', { dir: 'tree', profile: 'test', deploy: true, planHash: plan['planHash'] }],
       ['channel_plan', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'] }],
       ['channel_state', { dir: 'tree', profile: 'test', action: 'pause', channels: ['Alpha'], planHash: channelPlan['planHash'] }],
@@ -359,5 +370,5 @@ describe('boundaries', () => {
       expect(text, name).not.toContain(PASSWORD);
       expect(text, name).not.toContain(SECRET);
     }
-  }, 90_000); // 17 CLI runs, over 1 s each on a Windows runner
+  }, 90_000); // 18 CLI runs, over 1 s each on a Windows runner
 });

@@ -31,9 +31,9 @@ import type { ApiError, CanonicalConfig, ClientConfig, MirthClient } from '../ty
 import { liveConfiguration } from './validate.js';
 import { withSortedContexts, withSortedSets } from '../unordered.js';
 import { withDerivedChannelLinks } from './associations.js';
-import { elementsOf, wrapped } from './shape.js';
+import { elementsOf, num, wrapped } from './shape.js';
 import {
-  connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, serverLogItemsOf,
+  connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, receivedDateOf, serverLogItemsOf,
   type ConnectionLogItem, type ErroredMessage, type ErroredMessagesOptions, type EventItem, type ServerLogItem,
 } from './logs.js';
 import { ReasonError } from '../profiles.js';
@@ -166,6 +166,10 @@ export interface MirthClientExt extends MirthClient {
   getDeployedChannelIds(): Promise<Set<string>>;
   /** Each deployed channel's state (STARTED, PAUSED, STOPPED, STARTING, ...) by id; undeployed channels are absent. */
   getChannelStates(): Promise<Map<string, string>>;
+  /** Every channel's statistics, undeployed channels included, in one request. */
+  getChannelStatistics(): Promise<ChannelStatistics[]>;
+  /** Each channel's enabled flag and pruning by id; a channel Mirth has no entry for is enabled and never pruned. */
+  getChannelSettings(): Promise<Map<string, ChannelSettings>>;
   /** Every channel's name by id, deployed or not (GET /channels/idsAndNames). */
   getChannelIdsAndNames(): Promise<Map<string, string>>;
   /** POST /channels/{id}/_pause, _resume, _stop or _start; throws if Mirth reports an error. */
@@ -179,10 +183,47 @@ export interface MirthClientExt extends MirthClient {
   /** Connector state changes, in memory; with `lastLogId` Mirth returns every newer item and ignores `fetchSize`. */
   getConnectionLogs(fetchSize: number, opts?: { lastLogId?: number; channelId?: string }): Promise<ConnectionLogItem[]>;
   getEvents(filter: EventFilter): Promise<EventItem[]>;
-  /** Messages with an errored connector since `since`; null when the channel has never been deployed, so it has no message store. */
-  countErroredMessages(channelId: string, since?: Date): Promise<number | null>;
+  /**
+   * Messages received since `since`, or with `status` only those with a connector in that status;
+   * null when the channel has never been deployed, so it has no message store.
+   * With `since`, never overlap two calls: see `windowCount`.
+   */
+  countMessages(channelId: string, filter?: { status?: 'ERROR'; since?: Date }): Promise<number | null>;
+  /** When the newest message still stored was received; null when none is. Only the date is kept. */
+  getNewestReceivedDate(channelId: string): Promise<Date | null>;
   /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
   getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number, options?: ErroredMessagesOptions): Promise<ErroredMessage[]>;
+}
+
+/** A count is null when the server sent none for that status. */
+export interface StatusCounts {
+  received: number | null;
+  filtered: number | null;
+  sent: number | null;
+  errored: number | null;
+}
+
+interface StatisticsOf {
+  state: string;
+  /** Since the statistics were last cleared. */
+  current: StatusCounts;
+  lifetime: StatusCounts;
+  /** Waiting now, not a running total. */
+  queued: number | null;
+}
+
+export interface ChannelStatistics extends StatisticsOf {
+  channelId: string;
+  channelName: string;
+  /** How many revisions the saved channel is ahead of the deployed one; null when the server doesn't say. */
+  revisionDelta: number | null;
+  connectors: (StatisticsOf & { metaDataId: number | null; name: string })[];
+}
+
+export interface ChannelSettings {
+  enabled: boolean;
+  /** Days a message's metadata is kept; null keeps it for good. */
+  pruneMetaDataDays: number | null;
 }
 
 export interface EventFilter {
@@ -480,6 +521,16 @@ class MirthClientImpl implements MirthClientExt {
     return channelStatesOf(await this.readJson(response, 'channel statuses'));
   }
 
+  async getChannelStatistics(): Promise<ChannelStatistics[]> {
+    const response = await this.request('GET', '/channels/statuses', { query: { includeUndeployed: true }, headers: { Accept: 'application/json' } });
+    return channelStatisticsOf(await this.readJson(response, 'channel statuses'));
+  }
+
+  async getChannelSettings(): Promise<Map<string, ChannelSettings>> {
+    const response = await this.request('GET', '/server/channelMetadata', { headers: { Accept: 'application/json' } });
+    return channelSettingsOf(await this.readJson(response, 'channel metadata'));
+  }
+
   async getChannelIdsAndNames(): Promise<Map<string, string>> {
     const response = await this.request('GET', '/channels/idsAndNames', { headers: { Accept: 'application/json' } });
     return idsAndNamesOf(await this.readJson(response, 'channel names'));
@@ -518,9 +569,9 @@ class MirthClientImpl implements MirthClientExt {
     return eventsOf(await this.readJson(response, 'events'));
   }
 
-  async countErroredMessages(channelId: string, since?: Date): Promise<number | null> {
+  async countMessages(channelId: string, { status, since }: { status?: 'ERROR'; since?: Date } = {}): Promise<number | null> {
     const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/count`, {
-      query: { status: 'ERROR', startDate: since ? mirthDate(since) : undefined },
+      query: { status, startDate: since ? mirthDate(since) : undefined },
       headers: { Accept: 'application/json' },
     }).catch((err: Error & ApiError) => {
       // A never-deployed channel: 500 with a ChannelDoesNotExistException whose
@@ -529,6 +580,14 @@ class MirthClientImpl implements MirthClientExt {
       throw err;
     });
     return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
+  }
+
+  async getNewestReceivedDate(channelId: string): Promise<Date | null> {
+    const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
+      query: { limit: 1, offset: 0, includeContent: false },
+      headers: { Accept: 'application/json' },
+    });
+    return receivedDateOf(await this.readJson(response, 'messages'));
   }
 
   async getErroredMessages(channelId: string, limit: number, since?: Date, offset = 0, options: ErroredMessagesOptions = {}): Promise<ErroredMessage[]> {
@@ -702,6 +761,63 @@ export function channelStatesOf(json: unknown): Map<string, string> {
     states.set(channelId, typeof state === 'string' ? state : 'UNKNOWN');
   }
   return states;
+}
+
+/** `{ entry: [{ "<Status class>": "RECEIVED", "long": 5 }, ...] }` */
+function statusCountsOf(map: unknown): StatusCounts {
+  const counts = new Map<unknown, number | null>();
+  for (const entry of elementsOf((map as { entry?: unknown } | null | undefined)?.entry)) {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    counts.set(e['com.mirth.connect.donkey.model.message.Status'], num(e.long));
+  }
+  const of = (status: string) => counts.get(status) ?? null;
+  return { received: of('RECEIVED'), filtered: of('FILTERED'), sent: of('SENT'), errored: of('ERROR') };
+}
+
+const statisticsOf = (status: Record<string, unknown>): StatisticsOf => ({
+  state: typeof status.state === 'string' ? status.state : 'UNKNOWN',
+  current: statusCountsOf(status.statistics),
+  lifetime: statusCountsOf(status.lifetimeStatistics),
+  queued: num(status.queued),
+});
+
+/** GET /channels/statuses?includeUndeployed=true, with each channel's connectors. */
+export function channelStatisticsOf(json: unknown): ChannelStatistics[] {
+  return elementsOf(wrapped(json, 'list', 'channel statuses')?.dashboardStatus).map((item) => {
+    const status = (item ?? {}) as Record<string, unknown>;
+    const { channelId, name } = status;
+    if (typeof channelId !== 'string' || channelId === '') throw new Error('invalid channel statuses response: a status has no channelId');
+    const children = elementsOf((status.childStatuses as { dashboardStatus?: unknown } | null | undefined)?.dashboardStatus) as (Record<string, unknown> | null)[];
+    return {
+      channelId,
+      channelName: typeof name === 'string' ? name : channelId,
+      ...statisticsOf(status),
+      revisionDelta: num(status.deployedRevisionDelta),
+      connectors: children.map((child) => ({
+        metaDataId: num(child?.metaDataId),
+        name: typeof child?.name === 'string' ? child.name : '',
+        ...statisticsOf(child ?? {}),
+      })),
+    };
+  });
+}
+
+/**
+ * GET /server/channelMetadata: `{ map: { entry: [{ string: id, "<ChannelMetadata class>": {...} }] } }`.
+ * An entry that can't be read is an error: reading it as "never pruned" would let a zero count pass as proof.
+ */
+export function channelSettingsOf(json: unknown): Map<string, ChannelSettings> {
+  const settings = new Map<string, ChannelSettings>();
+  for (const entry of elementsOf(wrapped(json, 'map', 'channel metadata')?.entry)) {
+    const { string: id, 'com.mirth.connect.model.ChannelMetadata': metadata } = (entry ?? {}) as Record<string, unknown>;
+    const { enabled, pruningSettings } = (metadata ?? {}) as { enabled?: unknown; pruningSettings?: { pruneMetaDataDays?: unknown } | null };
+    const days = pruningSettings?.pruneMetaDataDays ?? null;
+    if (typeof id !== 'string' || typeof enabled !== 'boolean' || (days !== null && num(days) === null)) {
+      throw new Error('invalid channel metadata response: an entry has no id, enabled flag or readable pruning setting');
+    }
+    settings.set(id, { enabled, pruneMetaDataDays: num(days) });
+  }
+  return settings;
 }
 
 /** GET /channels/idsAndNames: `{ map: { entry: [{ string: [id, name] }] } }`. */

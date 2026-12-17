@@ -5,7 +5,7 @@
  */
 import { XMLParser } from 'fast-xml-parser';
 
-import { elementsOf, wrapped } from './shape.js';
+import { elementsOf, num, wrapped } from './shape.js';
 
 export interface ServerLogItem {
   id: number;
@@ -73,7 +73,6 @@ export interface ErroredMessage {
 type Obj = Record<string, unknown>;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : null);
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null);
 
 /** A Jackson Calendar (`{ time, timezone }`) or epoch milliseconds, as ISO 8601. */
 function isoOf(value: unknown): string | null {
@@ -277,4 +276,13 @@ export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions
     }).sort((a, b) => a.metaDataId - b.metaDataId);
     return { messageId: num(message.messageId) ?? 0, receivedDate: isoOf(message.receivedDate), connectors };
   }).sort((a, b) => a.messageId - b.messageId);
+}
+
+/** The received date of the first message in a GET /channels/{id}/messages response; null when there is none. */
+export function receivedDateOf(json: unknown): Date | null {
+  const [message] = elementsOf(wrapped(json, 'list', 'messages')?.message);
+  if (message === undefined) return null;
+  const date = isoOf((message as Obj | null)?.receivedDate);
+  if (date === null) throw new Error('invalid messages response: a message has no received date');
+  return new Date(date);
 }

@@ -9,7 +9,7 @@ The rule underneath everything: **an agent edits the tree and checks its work, a
 | | MCP server (`channelvault mcp`) | CLI (`channelvault <command> --json`) |
 | --- | --- | --- |
 | Start | the agent's client starts it (README, [MCP server](../README.md#mcp-server)) | the agent runs commands in its shell |
-| Reads | `status`, `diff`, `push_plan`, `channel_plan`, `profile_list`, `tree_channels`, `tree_libraries`, `logs_*` | the same commands with `--json` |
+| Reads | `status`, `diff`, `push_plan`, `channel_plan`, `profile_list`, `tree_channels`, `tree_libraries`, `logs_*`, `stats` | the same commands with `--json` |
 | Writes | `push`, `channel_state` (each needs a `planHash` and a named `profile`), `backup` | `push` and `channel <action>` with `--profile`, `--expect-plan` and `--yes`; `backup` with `--profile` |
 | Output | JSON inside a `<channelvault-data>` fence, scrubbed of saved passwords and env-file values a second time | one JSON document on stdout; errors on stderr as `error: [code] message` |
 | Never offered | `restore`, profile changes, `--no-backup` | (everything exists; the instructions and deny rules keep agents from `restore`, `adopt` and profile changes) |
@@ -72,6 +72,7 @@ channelvault picks the server itself: the tree's `channelvault.json` names its i
 | `push <tree> --plan-only --json` | what a push would change, deploy and pause, what would stop it (`wouldStop`), and its `planHash` |
 | `channel pause\|resume\|stop\|start <tree> <channel...> --plan-only --json` | each channel's state now and after, and the `planHash` (MCP: `channel_plan`) |
 | `logs server\|connections\|events\|errors [tree] --json` | the server log, connector states, audit events, errored messages per channel |
+| `stats [tree] --since 30d --json` | message counts per channel, and whether each received anything in the window; counts only. **Check it before planning to disable or delete a channel.** `receivedInWindow: null` means Mirth can't tell (`unknownReason` says why), not that there is no traffic: ask the person |
 | `profile list --json`, `profile check --json` | the saved profiles (never passwords), and whether each one logs in |
 
 Add the same scoping options to a plan that the write will use: `--channel <name>`, `--library <name>`, `--config-map-key <key>`, `--deploy`, `--deploy-new`, `--deploy-all`, `--pause <channel>`. A plan with different options has a different hash.

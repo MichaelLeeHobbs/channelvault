@@ -164,6 +164,16 @@ export const TOOLS = {
     input: z.object({ ...logsBase, since, channels: z.array(z.string().min(1)).optional().describe('only these channels (exact names or ids)') }).strict(),
     args: (i, d) => ['logs', 'errors', '--json', ...opt('profile', i.profile), ...opt('limit', i.limit), ...opt('since', i.since), ...each('channel', i.channels), ...(d ? positional(d) : [])],
   }),
+  stats: tool({
+    summary: "Per channel: state, enabled, and the counts of received, filtered, sent, errored and queued messages. With since, receivedInWindow says whether it still gets traffic; null means Mirth can't tell, not zero. Counts only.",
+    policy: 'read', live: true,
+    input: z.object({
+      dir, profile: readProfile, since,
+      channels: z.array(z.string().min(1)).optional().describe('only these channels (exact names or ids)'),
+      zeroOnly: z.boolean().optional().describe('with since: only the channels that received nothing, and separately those Mirth can\'t tell'),
+    }).strict(),
+    args: (i, d) => ['stats', '--json', ...opt('profile', i.profile), ...opt('since', i.since), ...each('channel', i.channels), ...flag('zero-only', i.zeroOnly), ...(d ? positional(d) : [])],
+  }),
 } satisfies Record<string, ToolDef>;
 
 export type ToolName = keyof typeof TOOLS;
@@ -171,7 +181,7 @@ export type ToolName = keyof typeof TOOLS;
 export const TOOL_NAMES = Object.keys(TOOLS) as ToolName[];
 
 /** Tools whose `dir` means "no tree" when left out, instead of the root. */
-export const TREE_OPTIONAL: ReadonlySet<ToolName> = new Set(['logs_server', 'logs_connections', 'logs_events', 'logs_errors']);
+export const TREE_OPTIONAL: ReadonlySet<ToolName> = new Set(['logs_server', 'logs_connections', 'logs_events', 'logs_errors', 'stats']);
 
 // Our own parse is the validator: given the zod schema, the SDK would reject bad arguments in its own words,
 // without our { code, message } shape. So it gets the JSON form to advertise and passes arguments through.
