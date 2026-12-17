@@ -148,7 +148,7 @@ Use `channelvault` as the command instead of `npx` when it is installed globally
 
 ## Using channelvault with an AI agent
 
-An agent can safely edit a tree and check its work: `diff`, `push --plan-only --json` and the `logs` commands only read. Pushing, restoring, pulling and anything that needs `--force` stay with a person, who reviews the plan; the plan hash (`--expect-plan`, see [Pushing](#pushing)) then applies exactly the plan the agent prepared. **[docs/agents.md](docs/agents.md)** is the full guide for agents: the tree, secrets, which commands are safe, the edit-plan-approve loop, MCP versus the shell, and a table of every reason code with what it means and who fixes it.
+An agent can safely edit a tree and check its work: `diff`, `push --plan-only --json` and the `logs` commands only read. A push with the plan hash (`--expect-plan`, see [Pushing](#pushing)) applies exactly the plan the agent prepared. **[docs/agents.md](docs/agents.md)** is the full guide for agents: the tree, secrets, which commands are safe, the edit-plan-approve loop, MCP versus the shell, and a table of every reason code with what it means and who fixes it.
 
 `init-agents` puts the essentials into the configuration repository's agent instructions, with a link to that guide:
 
