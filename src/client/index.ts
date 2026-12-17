@@ -389,7 +389,7 @@ class MirthClientImpl implements MirthClientExt {
 
   async getServerId(): Promise<string> {
     // JSON is refused (406); the ID comes as plain text. Mirth generates a UUID but reads it from
-    // appdata/server.id, which admins can set to any name (one 4.5.0 server answers "mirth-gov").
+    // appdata/server.id, which admins can set to any name (seen on a 4.5.0 server).
     // It is only compared and printed, so accept one printable line and refuse control and
     // format characters (terminal escapes, newlines, bidi overrides).
     const response = await this.request('GET', '/server/id', { headers: { Accept: 'text/plain' } });

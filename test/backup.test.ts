@@ -34,12 +34,12 @@ const names = (files: Array<{ file: string }>) => files.map((b) => path.basename
 
 describe('naming', () => {
   it('slugs a server name', () => {
-    expect(serverSlug('VNS Gov')).toBe('vns-gov');
+    expect(serverSlug('Acme Prod')).toBe('acme-prod');
     expect(serverSlug('  Prod / East #2 ')).toBe('prod-east-2');
   });
 
   it('files a backup under the server name, else the environment name, else the host', () => {
-    expect(backupName({ serverSettings: { serverName: 'VNS Gov', environmentName: 'Production' } }, 'mirth.example.org-8443')).toBe('vns-gov');
+    expect(backupName({ serverSettings: { serverName: 'Acme Prod', environmentName: 'Production' } }, 'mirth.example.org-8443')).toBe('acme-prod');
     expect(backupName({ serverSettings: { environmentName: 'Production' } }, 'mirth.example.org-8443')).toBe('production');
     expect(backupName({ serverSettings: { serverName: '' } }, 'mirth.example.org-8443')).toBe('mirth-example-org-8443');
     // A name with nothing a slug keeps (all non-ASCII) falls back too.
@@ -51,7 +51,7 @@ describe('naming', () => {
   });
 
   it('reads the name back from a file name, including a name that ends in digits', () => {
-    expect(serverOfFile('/x/vns-gov-20260925T143012Z.xml')).toBe('vns-gov');
+    expect(serverOfFile('/x/acme-prod-20260925T143012Z.xml')).toBe('acme-prod');
     expect(serverOfFile('/x/prod-2-20260925T143012Z-3.xml')).toBe('prod-2');
     expect(serverOfFile('/x/export.xml')).toBeNull();
   });
@@ -59,14 +59,14 @@ describe('naming', () => {
 
 describe('saveBackup', () => {
   it('orders by stamp, numbers a second backup in the same second, and ignores other files', async () => {
-    await saveBackup(dir, 'vns-gov', '<b/>', { keep: 10, origin: prod, now: at('2026-09-25T14:30:12Z') });
-    await saveBackup(dir, 'vns-gov', '<c/>', { keep: 10, origin: prod, now: at('2026-09-25T14:30:12Z') });
-    await saveBackup(dir, 'vns-gov', '<a/>', { keep: 10, origin: prod, now: at('2026-09-24T09:00:00Z') });
+    await saveBackup(dir, 'acme-prod', '<b/>', { keep: 10, origin: prod, now: at('2026-09-25T14:30:12Z') });
+    await saveBackup(dir, 'acme-prod', '<c/>', { keep: 10, origin: prod, now: at('2026-09-25T14:30:12Z') });
+    await saveBackup(dir, 'acme-prod', '<a/>', { keep: 10, origin: prod, now: at('2026-09-24T09:00:00Z') });
     await writeFile(path.join(dir, 'notes.txt'), 'x');
     expect(names(await listBackups(dir))).toEqual([
-      'vns-gov-20260924T090000Z.xml',
-      'vns-gov-20260925T143012Z.xml',
-      'vns-gov-20260925T143012Z-2.xml',
+      'acme-prod-20260924T090000Z.xml',
+      'acme-prod-20260925T143012Z.xml',
+      'acme-prod-20260925T143012Z-2.xml',
     ]);
   });
 

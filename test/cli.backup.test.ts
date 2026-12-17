@@ -30,7 +30,7 @@ let dir: string, backups: string, mirth: FakeMirth, env: NodeJS.ProcessEnv;
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'channelvault-cli-backup-'));
   backups = path.join(dir, 'backups');
-  mirth = await startFakeMirth(config({ name: 'VNS Gov', channels: ['Alpha', 'Beta'] }));
+  mirth = await startFakeMirth(config({ name: 'Acme Prod', channels: ['Alpha', 'Beta'] }));
   env = { MIRTH_HOST: '127.0.0.1', MIRTH_PORT: String(mirth.port), MIRTH_USER: 'u', MIRTH_PASS: 'p' };
 });
 afterEach(async () => {
@@ -46,7 +46,7 @@ describe('backup', () => {
     const r = await cli('backup');
     expect(r.status, r.stderr).toBe(0);
     const [file] = await files();
-    expect(file).toMatch(/^vns-gov-\d{8}T\d{6}Z\.xml$/);
+    expect(file).toMatch(/^acme-prod-\d{8}T\d{6}Z\.xml$/);
     expect(xml.parse(await readFile(path.join(backups, file!), 'utf8'))).toEqual(mirth.config);
     expect(r.stdout).toContain(path.join(backups, file!));
     // Which server it came from, by the ID a restore does not change.
@@ -81,7 +81,7 @@ describe('restore', () => {
   ): Promise<string> {
     await mkdir(backups, { recursive: true });
     const file = path.join(backups, `${server}-${stamp}.xml`);
-    await writeFile(file, serverXml({ name: opts.name ?? 'VNS Gov', channels, version: opts.version }));
+    await writeFile(file, serverXml({ name: opts.name ?? 'Acme Prod', channels, version: opts.version }));
     const manifest = path.join(backups, MANIFEST);
     const existing = existsSync(manifest) ? (JSON.parse(await readFile(manifest, 'utf8')) as { files: Record<string, unknown> }).files : {};
     const origin = opts.origin ?? { serverId: mirth.serverId, host: `127.0.0.1:${mirth.port}` };
@@ -100,7 +100,7 @@ describe('restore', () => {
     });
 
     it('names --export-broken when a plain restore cannot read the current configuration', async () => {
-      await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+      await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
       const r = await cli('restore', '--yes');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('restore with --export-broken');
@@ -108,7 +108,7 @@ describe('restore', () => {
     });
 
     it('restores the newest backup of this server without a preview or undo backup, then verifies', async () => {
-      await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+      await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
       mirth.onRequest = (req) => {
         if (req.method === 'PUT' && req.path === '/api/server/configuration') exportBroken = false;
         return req.method === 'GET' && req.path === '/api/server/configuration' && exportBroken ? { status: 500, body: 'x' } : undefined;
@@ -118,29 +118,29 @@ describe('restore', () => {
       expect(r.stdout).toContain('no preview, no undo backup and no version check');
       expect(r.stdout).toContain('the server exports its configuration again');
       expect(channelNames(mirth.config)).toEqual(['Alpha']);
-      expect(await files()).toEqual(['vns-gov-20260921T100000Z.xml']);
+      expect(await files()).toEqual(['acme-prod-20260921T100000Z.xml']);
     });
 
     it('says so when the server still cannot export after the restore', async () => {
-      await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+      await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
       const r = await cli('restore', '--export-broken', '--yes');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('but the server still cannot export its configuration');
     });
 
     it('refuses a backup of another server, and one it cannot place, without --force', async () => {
-      await backupFile('vns-dev', '20260922T100000Z', ['Dev Only'], { name: 'VNS Dev', origin: OTHER });
-      const other = await cli('restore', path.join(backups, 'vns-dev-20260922T100000Z.xml'), '--export-broken', '--yes');
+      await backupFile('acme-dev', '20260922T100000Z', ['Dev Only'], { name: 'Acme Dev', origin: OTHER });
+      const other = await cli('restore', path.join(backups, 'acme-dev-20260922T100000Z.xml'), '--export-broken', '--yes');
       expect(other.stderr).toContain('not this server');
       const outside = path.join(dir, 'exported.xml');
-      await writeFile(outside, serverXml({ name: 'VNS Gov', channels: ['Alpha'] }));
+      await writeFile(outside, serverXml({ name: 'Acme Prod', channels: ['Alpha'] }));
       const unplaced = await cli('restore', outside, '--export-broken', '--yes');
       expect(unplaced.stderr).toContain('pass --force to restore it anyway');
       expect(mirth.writes).toEqual([]);
     });
 
     it('refuses --export-broken when the export fails for another reason, such as a proxy timeout', async () => {
-      await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+      await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
       mirth.onRequest = (req) => req.method === 'GET' && req.path === '/api/server/configuration' ? { status: 504, body: 'gateway timeout' } : undefined;
       const r = await cli('restore', '--export-broken', '--yes');
       expect(r.status).toBe(1);
@@ -150,7 +150,7 @@ describe('restore', () => {
 
     it('refuses --export-broken when the export works', async () => {
       exportBroken = false;
-      await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+      await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
       const r = await cli('restore', '--export-broken', '--yes');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('the server can export its configuration');
@@ -173,16 +173,16 @@ describe('restore', () => {
   });
 
   it("restores this server's newest backup, not a newer one of another server, keeping an undo backup", async () => {
-    await backupFile('vns-gov', '20260920T100000Z', ['Old']);
-    await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
-    await backupFile('vns-dev', '20260922T100000Z', ['Dev Only'], { name: 'VNS Dev', origin: OTHER });
+    await backupFile('acme-prod', '20260920T100000Z', ['Old']);
+    await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
+    await backupFile('acme-dev', '20260922T100000Z', ['Dev Only'], { name: 'Acme Dev', origin: OTHER });
     const r = await cli('restore', '--yes');
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('vns-gov-20260921T100000Z.xml');
+    expect(r.stdout).toContain('acme-prod-20260921T100000Z.xml');
     expect(r.stdout).toMatch(/delete\s+channel Beta\n/);
     expect(channelNames(mirth.config)).toEqual(['Alpha']);
     // The configuration it replaced, kept as the newest backup.
-    const undo = (await files()).filter((f) => f.startsWith('vns-gov-')).at(-1)!;
+    const undo = (await files()).filter((f) => f.startsWith('acme-prod-')).at(-1)!;
     expect(channelNames(xml.parse(await readFile(path.join(backups, undo), 'utf8')))).toEqual(['Alpha', 'Beta']);
     expect(printedUndoArgs(r.stdout)).toContain(path.join(backups, undo));
   });
@@ -190,11 +190,11 @@ describe('restore', () => {
   // A restore or whole-server push carries the server name to another server,
   // so a backup of another server can carry this one's name.
   it("ignores another server's backup that carries this server's name", async () => {
-    await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
-    const impostor = await backupFile('vns-gov', '20260922T100000Z', ['Staging Only'], { origin: OTHER });
+    await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
+    const impostor = await backupFile('acme-prod', '20260922T100000Z', ['Staging Only'], { origin: OTHER });
     const r = await cli('restore', '--yes');
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('vns-gov-20260921T100000Z.xml');
+    expect(r.stdout).toContain('acme-prod-20260921T100000Z.xml');
     expect(channelNames(mirth.config)).toEqual(['Alpha']);
 
     const named = await cli('restore', impostor, '--yes');
@@ -203,25 +203,25 @@ describe('restore', () => {
   });
 
   it('refuses a backup of another server unless forced, and notes the name change', async () => {
-    const other = await backupFile('vns-dev', '20260922T100000Z', ['Dev Only'], { name: 'VNS Dev', origin: OTHER });
+    const other = await backupFile('acme-dev', '20260922T100000Z', ['Dev Only'], { name: 'Acme Dev', origin: OTHER });
     const refused = await cli('restore', other, '--yes');
     expect(refused.status).toBe(1);
     expect(channelNames(mirth.config)).toEqual(['Alpha', 'Beta']);
 
     const forced = await cli('restore', other, '--yes', '--force');
     expect(forced.status, forced.stderr).toBe(0);
-    expect(forced.stdout).toContain('server name changes: vns-gov -> vns-dev');
+    expect(forced.stdout).toContain('server name changes: acme-prod -> acme-dev');
     expect(channelNames(mirth.config)).toEqual(['Dev Only']);
   });
 
   it('compares names for a backup file from outside the backup directory', async () => {
     const outside = path.join(dir, 'exported.xml');
-    await writeFile(outside, serverXml({ name: 'VNS Dev', channels: ['Dev Only'] }));
+    await writeFile(outside, serverXml({ name: 'Acme Dev', channels: ['Dev Only'] }));
     const refused = await cli('restore', outside, '--yes');
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('is a backup of vns-dev, not vns-gov');
+    expect(refused.stderr).toContain('is a backup of acme-dev, not acme-prod');
 
-    await writeFile(outside, serverXml({ name: 'VNS Gov', channels: ['Alpha'] }));
+    await writeFile(outside, serverXml({ name: 'Acme Prod', channels: ['Alpha'] }));
     const same = await cli('restore', outside, '--yes');
     expect(same.status, same.stderr).toBe(0);
     expect(same.stderr).toContain('so which server it came from cannot be checked');
@@ -229,7 +229,7 @@ describe('restore', () => {
 
   it('refuses a backup holding a character XML 1.0 forbids, before changing anything', async () => {
     const outside = path.join(dir, 'exported.xml');
-    await writeFile(outside, serverXml({ name: 'VNS Gov', channels: ['Al&#xFFFE;pha'] }));
+    await writeFile(outside, serverXml({ name: 'Acme Prod', channels: ['Al&#xFFFE;pha'] }));
     const refused = await cli('restore', outside, '--yes');
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain('1 character(s) that XML 1.0 forbids');
@@ -239,7 +239,7 @@ describe('restore', () => {
   });
 
   it('refuses a backup from a newer Mirth version, even with a suffix', async () => {
-    const newer = await backupFile('vns-gov', '20260922T100000Z', ['Alpha'], { version: '4.6.0-SNAPSHOT' });
+    const newer = await backupFile('acme-prod', '20260922T100000Z', ['Alpha'], { version: '4.6.0-SNAPSHOT' });
     const r = await cli('restore', newer, '--yes');
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('newer than this server (4.5.2)');
@@ -247,11 +247,11 @@ describe('restore', () => {
   });
 
   it('refuses when the server changed while confirming, even with --force', async () => {
-    const file = await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+    const file = await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
     let configReads = 0;
     mirth.onRequest = (req) => {
       if (req.method === 'GET' && req.path === '/api/server/configuration' && ++configReads === 2) {
-        mirth.config = config({ name: 'VNS Gov', channels: ['Alpha', 'Beta', 'Added Meanwhile'] });
+        mirth.config = config({ name: 'Acme Prod', channels: ['Alpha', 'Beta', 'Added Meanwhile'] });
       }
     };
     const r = await cli('restore', file, '--yes', '--force');
@@ -261,18 +261,18 @@ describe('restore', () => {
   });
 
   it('keeps the backup being restored when rotation would drop it', async () => {
-    const only = await backupFile('vns-gov', '20260920T100000Z', ['Alpha']);
+    const only = await backupFile('acme-prod', '20260920T100000Z', ['Alpha']);
     const r = await cli('restore', '--yes', '--keep', '1');
     expect(r.status, r.stderr).toBe(0);
     expect(existsSync(only)).toBe(true);
   });
 
   it('refuses changes made while saving the undo backup, even with force', async () => {
-    const file = await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+    const file = await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
     let idReads = 0;
     mirth.onRequest = req => {
       if (req.path === '/api/server/id' && ++idReads === 2) {
-        mirth.config = config({ name: 'VNS Gov', channels: ['Alpha', 'Beta', 'Added During Backup'] });
+        mirth.config = config({ name: 'Acme Prod', channels: ['Alpha', 'Beta', 'Added During Backup'] });
       }
     };
     const result = await cli('restore', file, '--yes', '--force');
@@ -284,7 +284,7 @@ describe('restore', () => {
 
   // The undo backup is the newest, so a second plain restore reverts the first.
   it('reverts with a second plain restore', async () => {
-    await backupFile('vns-gov', '20260920T100000Z', ['Alpha']);
+    await backupFile('acme-prod', '20260920T100000Z', ['Alpha']);
     expect((await cli('restore', '--yes')).status).toBe(0);
     expect(channelNames(mirth.config)).toEqual(['Alpha']);
     expect((await cli('restore', '--yes')).status).toBe(0);
@@ -292,7 +292,7 @@ describe('restore', () => {
   });
 
   it('says which servers it has backups of when this one has none', async () => {
-    await backupFile('vns-dev', '20260922T100000Z', ['Dev Only'], { name: 'VNS Dev', origin: OTHER });
+    await backupFile('acme-dev', '20260922T100000Z', ['Dev Only'], { name: 'Acme Dev', origin: OTHER });
     const r = await cli('restore', '--yes');
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(`no backups of http://127.0.0.1:${mirth.port}`);
@@ -300,7 +300,7 @@ describe('restore', () => {
   });
 
   it('needs --yes without a terminal, before connecting', async () => {
-    await backupFile('vns-gov', '20260921T100000Z', ['Alpha']);
+    await backupFile('acme-prod', '20260921T100000Z', ['Alpha']);
     const r = await cli('restore');
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('pass --yes');

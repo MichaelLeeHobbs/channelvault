@@ -134,9 +134,9 @@ describe('configuration-map baseline store', () => {
 
   it('keeps one baseline per installation, under a file name an installation ID cannot steer', async () => {
     await writeConfigMapBaseline('../../escape', { A: 'h1' });
-    await writeConfigMapBaseline('mirth-gov', { B: 'h2' });
+    await writeConfigMapBaseline('mirth-prod', { B: 'h2' });
     expect(await readConfigMapBaseline('../../escape')).toEqual({ A: 'h1' });
-    expect(await readConfigMapBaseline('mirth-gov')).toEqual({ B: 'h2' });
+    expect(await readConfigMapBaseline('mirth-prod')).toEqual({ B: 'h2' });
     expect(await readConfigMapBaseline('other')).toBeUndefined();
     const files = await import('node:fs/promises').then((fs) => fs.readdir(path.join(dir, 'config', BASELINES_DIR)));
     expect(files).toHaveLength(2);
