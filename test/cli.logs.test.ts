@@ -405,14 +405,11 @@ describe('logs errors', () => {
     const HOUR = 3_600_000;
     /** When each channel's errored messages were received, oldest first. */
     let stored: Record<string, number[]>;
-    /** Channels whose newest stored messages were imported, so ids and received dates are in different orders. */
-    let imported: Record<string, number[]>;
     /** What Mirth reads the date of the next counts as, one after the other; it reads the rest right. `misreadPages` is the same for pages. */
     let misread: number[], misreadPages: number[];
     let emptyPages: number, failures: number, failedPages: number, overlapped: boolean;
     beforeEach(() => {
       stored = { c1: [Date.now() - 2 * HOUR, Date.now() - HOUR], c2: [Date.now() - 48 * HOUR], c3: [] };
-      imported = {};
       misread = [];
       misreadPages = [];
       emptyPages = failures = failedPages = 0;
@@ -429,7 +426,7 @@ describe('logs errors', () => {
         }
         if (!count && r.query.startDate !== undefined && failedPages-- > 0) return { status: 500, body: { message: 'Request failed.' } };
         if (!count && r.query.startDate !== undefined && emptyPages-- > 0) return { status: 200, body: { list: null } };
-        const messages = [...stored[id]!, ...imported[id] ?? []].map((time, i) => ({ messageId: i + 1, receivedDate: { time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
+        const messages = stored[id]!.map((time, i) => ({ messageId: i + 1, receivedDate: { time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
         return messageStore(id, messages, sent => (count ? misread : misreadPages).shift() ?? sent)(r);
       });
     });
@@ -454,6 +451,8 @@ describe('logs errors', () => {
       expect(shown(doc)).toEqual([['ADT Router', 2, [2, 3]]]);
       expect(doc.unknown).toEqual([]);
       expect(misread).toEqual([]);
+      const caps = mirth.requests.filter(r => r.path.startsWith('/api/channels/c1/messages')).map(r => r.query.maxMessageId);
+      expect(caps, 'every count and the read that checks it stop at the newest message read first, so arrivals change neither').toEqual([undefined, ...Array<string>(7).fill('3'), undefined]);
     });
 
     it('never reports errors from before the window, though Mirth first counts them', async () => {
@@ -463,12 +462,12 @@ describe('logs errors', () => {
       expect(await errors('--channel', 'Lab Feed')).toMatchObject({ channels: [], unknown: [{ name: 'Lab Feed', unknownReason: 'count-contradicted' }] });
     });
 
-    it('accepts a right count and its messages when imported messages hold the newest ids but older dates', async () => {
-      imported.c1 = [Date.now() - 72 * HOUR];
+    it('asks again for a page that holds errors from before the window', async () => {
+      const recent = Date.now() - HOUR, imported = Date.now() - 72 * HOUR;
+      stored.c1 = [recent, imported, recent, imported, recent];
       misreadPages = [0];
-      const doc = await errors('--channel', 'ADT Router');
-      expect(shown(doc)).toEqual([['ADT Router', 2, [1, 2]]]);
-      expect(doc.unknown).toEqual([]);
+      expect(shown(await errors('--channel', 'ADT Router'))).toEqual([['ADT Router', 3, [1, 3, 5]]]);
+      expect(misreadPages).toEqual([]);
     });
 
     it('accepts a zero when the newest errored message is older than the window, reading only its date', async () => {
@@ -487,7 +486,7 @@ describe('logs errors', () => {
       expect(doc.unknown).toEqual([{ id: 'c1', name: 'ADT <redacted>', errored: null, unknownReason: 'count-contradicted' }]);
       const text = await run('logs', 'errors');
       expect(text.status, text.stderr).toBe(0);
-      expect(text.stdout).toMatch(/^no errored messages in 2 channel\(s\) since .*\nunknown: 1 channel\(s\)\n {2}ADT Router: .*run it again\n$/);
+      expect(text.stdout).toMatch(/^no errored messages in 2 channel\(s\) since .*\nunknown: 1 channel\(s\)\n {2}ADT Router: .*run it again .*\n$/);
       const alone = await run('logs', 'errors', '--channel', 'ADT Router');
       expect(alone.stdout).not.toContain('no errored messages in');
     });

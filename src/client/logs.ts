@@ -283,12 +283,12 @@ export interface StoredMessage {
   received: Date;
 }
 
-/** Only the ids and received dates of a GET /channels/{id}/messages response, highest id first. */
+/** Only the ids and received dates of a GET /channels/{id}/messages response, in its order: highest id first. */
 export function storedMessagesOf(json: unknown): StoredMessage[] {
   return elementsOf(wrapped(json, 'list', 'messages')?.message).map((m) => {
     const message = (m ?? {}) as Obj;
     const date = isoOf(message.receivedDate);
     if (date === null) throw new Error('invalid messages response: a message has no received date');
     return { messageId: idOf(message, 'messageId', 'messages'), received: new Date(date) };
-  }).sort((a, b) => b.messageId - a.messageId);
+  });
 }

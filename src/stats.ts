@@ -4,10 +4,10 @@ import type { ApiError } from './types.js';
 
 export type UnknownReason = 'count-contradicted' | 'storage-disabled' | 'storage-unknown' | 'not-redeployed' | 'pruned-in-window' | 'store-emptied';
 
-export const COUNT_CONTRADICTED = "the server's count doesn't agree with the received dates of its stored messages";
+export const COUNT_CONTRADICTED = "the server's count doesn't agree with the received dates of its stored messages; run it again (it can stay unknown when messages were imported)";
 
 const UNKNOWN_TEXT: Record<UnknownReason, string> = {
-  'count-contradicted': `${COUNT_CONTRADICTED}; run it again`,
+  'count-contradicted': COUNT_CONTRADICTED,
   'storage-disabled': "the channel's message storage is disabled, so Mirth keeps no messages to count",
   'storage-unknown': "the channel's message storage mode could not be read",
   'not-redeployed': 'the saved channel may not be the revision that is running, so the storage mode it runs with can\'t be read; redeploy it',
@@ -99,33 +99,29 @@ export type CheckedCount = { contradicted: true } | { contradicted: false; count
  * the date as another moment and count too few messages or too many, most often
  * the whole store. So a count of n also has to agree with the stored messages,
  * read without a date: the newest n were received in the window and the one
- * before them wasn't. Never overlap two calls.
+ * before them wasn't. A count that repeats is no proof: a misread can repeat too.
+ * Imported messages keep their received date but get new ids, which can keep a
+ * right count from ever passing. Never overlap two calls.
  */
 export async function checkedCount({ count, stored, since }: CountEvidence): Promise<CheckedCount> {
   const [newest = null] = await stored({ offset: 0, limit: 1 });
   // Messages that arrive from here on would shift the positions.
   const maxMessageId = newest?.messageId;
   const inWindow = (message: StoredMessage | null | undefined) => message != null && message.received >= since;
-  const check = async (n: number): Promise<'right' | 'wrong' | 'out of order'> => {
-    if (n === 0) return inWindow(newest) ? 'wrong' : 'right';
+  const agrees = async (n: number): Promise<boolean> => {
+    if (n === 0) return !inWindow(newest);
     const [nth, before] = await stored({ offset: n - 1, limit: 2, ...(maxMessageId === undefined ? {} : { maxMessageId }) });
-    if (inWindow(newest) && inWindow(nth) && !inWindow(before)) return 'right';
-    return before === undefined ? 'wrong' : 'out of order';
+    return inWindow(newest) && inWindow(nth) && !inWindow(before);
   };
-  const answers = new Map<number, 'wrong' | 'out of order'>();
+  const wrong = new Set<number>();
   for (let attempt = 0; attempt < DATED_ATTEMPTS; attempt++) {
     const counted = await askDated(() => count(maxMessageId));
     if (counted === null) return { contradicted: false, count: null, newest };
-    if (answers.has(counted)) continue;
-    const answer = await check(counted);
-    if (answer === 'right') return { contradicted: false, count: counted, newest };
-    answers.set(counted, answer);
+    if (wrong.has(counted)) continue;
+    if (await agrees(counted)) return { contradicted: false, count: counted, newest };
+    wrong.add(counted);
   }
-  // Imported messages keep their received date but get new ids, so a right count
-  // can fail the check, and then does every time. Repeating proves nothing for a
-  // count of the whole store: a misread date gives that one many times in a row.
-  const [[same, answer] = []] = answers;
-  return answers.size === 1 && same !== undefined && answer === 'out of order' ? { contradicted: false, count: same, newest } : { contradicted: true };
+  return { contradicted: true };
 }
 
 export async function windowCount(e: WindowEvidence): Promise<WindowCount> {

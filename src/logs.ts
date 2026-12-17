@@ -124,7 +124,7 @@ export interface ChannelErrors {
   messages: ErroredMessage[];
 }
 
-/** A channel whose errored messages Mirth couldn't count, in the terms `stats` uses for its unknown channels. */
+/** A channel whose count of errored messages can't be trusted, in the terms `stats` uses for its unknown channels. */
 export interface UnknownErrors {
   id: string;
   name: string;
@@ -135,7 +135,7 @@ export interface UnknownErrors {
 export function formatUnknownErrors(unknown: UnknownErrors[]): string {
   return [
     `unknown: ${unknown.length} channel(s)`,
-    ...unknown.map(c => `  ${c.name}: ${COUNT_CONTRADICTED}; run it again`),
+    ...unknown.map(c => `  ${c.name}: ${COUNT_CONTRADICTED}`),
   ].join('\n');
 }
 

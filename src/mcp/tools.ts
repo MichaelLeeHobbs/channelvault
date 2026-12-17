@@ -159,7 +159,7 @@ export const TOOLS = {
     args: (i, d) => ['logs', 'events', '--json', ...opt('profile', i.profile), ...opt('limit', i.limit), ...opt('since', i.since), ...opt('level', i.level), ...opt('name', i.name), ...opt('outcome', i.outcome), ...(d ? positional(d) : [])],
   }),
   logs_errors: tool({
-    summary: "Per channel, the count of errored messages in a window (default the last 24h) and each errored connector's error text, never message content. A channel in unknown may have errors Mirth didn't count: call again.",
+    summary: "Per channel, the count of errored messages in a window (default the last 24h) and each errored connector's error text, never message content. A channel in unknown has a count that can't be trusted, so it may or may not have errors: call again.",
     policy: 'read', live: true,
     input: z.object({ ...logsBase, since, channels: z.array(z.string().min(1)).optional().describe('only these channels (exact names or ids)') }).strict(),
     args: (i, d) => ['logs', 'errors', '--json', ...opt('profile', i.profile), ...opt('limit', i.limit), ...opt('since', i.since), ...each('channel', i.channels), ...(d ? positional(d) : [])],

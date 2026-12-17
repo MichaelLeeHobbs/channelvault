@@ -8,7 +8,8 @@ const now = new Date('2026-12-16T12:00:00Z');
 const daysAgo = (n: number) => new Date(now.getTime() - n * DAY);
 
 /**
- * Answers the given counts in turn, then repeats the last. `stored` is how many
+ * Answers the given counts in turn, then repeats the last; a count without
+ * `maxMessageId` includes what has arrived. `stored` is how many
  * days ago each stored message was received, the highest id first; `arriving`
  * is how many more arrive with each count.
  */
@@ -17,9 +18,10 @@ function evidence(counts: Array<number | null>, over: Partial<Omit<WindowEvidenc
   const asked = { count: 0, stored: 0, mode: 0 };
   const messages = stored.map((days, i) => ({ messageId: stored.length - i, received: daysAgo(days) }));
   const e: WindowEvidence = {
-    count: async () => {
+    count: async (maxMessageId) => {
       for (let i = 0; i < arriving; i++) messages.unshift({ messageId: messages.length + 1, received: now });
-      return counts[Math.min(asked.count++, counts.length - 1)]!;
+      const counted = counts[Math.min(asked.count++, counts.length - 1)]!;
+      return counted !== null && maxMessageId === undefined ? counted + messages.length - stored.length : counted;
     },
     stored: async ({ offset, limit, maxMessageId = Infinity }) => { asked.stored++; return messages.filter(m => m.messageId <= maxMessageId).slice(offset, offset + limit); },
     storageMode: async () => { asked.mode++; return mode; },
@@ -59,8 +61,10 @@ describe('windowCount', () => {
     ['a count of more messages than are stored, then a real count', [[5, 2], { stored: [1, 2] }], proven(2)],
     ['counts that are wrong in different ways', [[3, 1, 4, 3, 1], { stored: [1, 2, 8, 9] }], unknown('count-contradicted')],
     ['messages that keep arriving', [[2], { stored: [1, 2, 8], arriving: 3 }], proven(2)],
-    ['imported messages with the newest ids and older dates, once the count repeats', [[2], { stored: [20, 21, 1, 2, 8] }], proven(2)],
-    ['every message counted each time, though an imported one has an older date', [[3], { stored: [20, 1, 2] }], unknown('count-contradicted')],
+    ['the same count of old messages every time, though not of every message', [[2], { stored: [8, 9, 40] }], unknown('count-contradicted')],
+    ['the same count every time, too low', [[1], { stored: [1, 2, 3, 40] }], unknown('count-contradicted')],
+    ['a right count that can\'t be checked, because imported messages have the newest ids and older dates', [[2], { stored: [20, 21, 1, 2, 8] }], unknown('count-contradicted')],
+    ['messages imported before the window, under the ids received in it', [[2], { stored: [1, 2, 20, 8] }], proven(2)],
   ];
   for (const [name, args, expected] of cases) {
     it(name, async () => expect(await windowCount(evidence(...args).e)).toEqual(expected));
