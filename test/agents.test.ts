@@ -48,9 +48,11 @@ describe('agentsSection', () => {
     expect(spaced).not.toContain('diff my mirth');
   });
 
-  it('never suggests passing a password, --yes or --force', () => {
+  it('never suggests a password or a forced write, and suggests --yes only with a plan hash and a named profile', () => {
     const commands = [...section.matchAll(/`channelvault ([^`]+)`/g)].map(m => m[1]!);
-    expect(commands.filter(c => /--(pass|yes|force|allow-deletes|no-backup)\b/.test(c))).toEqual([]);
+    expect(commands.filter(c => /--(pass|force|allow-deletes|ignore-origin|no-backup|whole-server|overwrite-config-map)\b/.test(c))).toEqual([]);
+    const unattended = commands.filter(c => / (--yes|-y)\b/.test(c));
+    expect(unattended).toEqual([expect.stringMatching(/^push .*--profile <name> --expect-plan <planHash> /)]);
   });
 });
 

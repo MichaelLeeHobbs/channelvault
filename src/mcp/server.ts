@@ -15,7 +15,7 @@ import { treeChannels, treeLibraries } from './tree.js';
 
 const INSTRUCTIONS = [
   'channelvault: a Mirth Connect server configuration kept as a git tree. Tools read the tree, compare it with the server, read logs, and write to the server.',
-  'To write, plan first: push_plan (or channel_plan) returns a planHash; show the user the plan, then call push (or channel_state) with the same arguments, the planHash and a profile named explicitly. A plan that changed since is refused [plan-stale]: plan again.',
+  'Write only when the user tells you to, and plan first, with the profile they named (ask if they named none): push_plan (or channel_plan) returns a planHash. Tell the user what the plan changes, and ask if it holds anything they did not ask for. Then call push (or channel_state) with the same arguments, the planHash and that profile. A plan that changed since is refused [plan-stale]: plan again.',
   'Errors carry a code (the CLI\'s reason code, such as plan-stale or installation-mismatch), a message saying what happened, and a fix saying what to do.',
   DATA_NOTE,
 ].join('\n');
