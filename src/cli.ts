@@ -29,10 +29,10 @@ import { XmlConfigAdapter } from './xml/index.js';
 import { createMirthClient, presentedFingerprint, UNTRUSTED_CERT_CODES, type MirthClientExt } from './client/index.js';
 import type { ErroredMessage, ServerLogItem } from './client/logs.js';
 import {
-  atLeast, COUNT_CONCURRENCY, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, mapLimit, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
-  matchesGrep, MAX_INTERVAL_S, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
+  atLeast, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, formatUnknownErrors, LEVELS,
+  matchesGrep, MAX_INTERVAL_S, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level, type UnknownErrors,
 } from './logs.js';
-import { formatStats, formatZeroOnly, isDeployed, statsRow, storageModeOf, windowCount, type StatsRow } from './stats.js';
+import { askDated, checkedCount, DATED_ATTEMPTS, formatStats, formatZeroOnly, isDeployed, statsRow, storageModeOf, windowCount, type StatsRow } from './stats.js';
 import { connectionJson, describeConnection, profileOwning, profilesFor, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
 import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
@@ -2403,38 +2403,53 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
     const selected = flags.channel?.length
       ? await channelsOnServer(client, flags.channel, idsAndNames)
       : [...idsAndNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-    const counted = await mapLimit(selected, COUNT_CONCURRENCY, async c => ({ ...c, errored: await client.countMessages(c.id, { status: 'ERROR', since }) }));
-    const neverDeployed = counted.filter(c => c.errored === null).map(c => redact(c.name));
+    const neverDeployed: string[] = [];
+    const unknown: UnknownErrors[] = [];
     let left = limit;
     const channels: ChannelErrors[] = [];
-    for (const c of counted) {
-      if (!c.errored) continue;
+    // One channel at a time, and its messages after its count: overlapping dated requests can each get a wrong answer (see checkedCount).
+    for (const c of selected) {
+      const checked = await checkedCount({
+        count: () => client.countMessages(c.id, { status: 'ERROR', since }),
+        newestReceived: () => client.getNewestReceivedDate(c.id, { status: 'ERROR' }),
+        since,
+      });
+      if (checked.contradicted) {
+        unknown.push({ id: c.id, name: redact(c.name), errored: null, unknownReason: 'count-contradicted' });
+        continue;
+      }
+      const errored = checked.count;
+      if (errored === null) neverDeployed.push(redact(c.name));
+      if (!errored) continue;
       const messages: ErroredMessage[] = [];
       const seen = new Set<number>();
       // Each message arrives with its whole content (see getErroredMessages),
       // so read small pages and keep only the error text of each.
-      const want = Math.min(left, c.errored);
-      for (let offset = 0; messages.length < want;) {
-        const page = await client.getErroredMessages(c.id, Math.min(ERRORS_PAGE, want - messages.length), since, offset, { showAck });
+      const want = Math.min(left, errored);
+      for (let offset = 0, misses = 0; messages.length < want && misses < DATED_ATTEMPTS;) {
+        const size = Math.min(ERRORS_PAGE, want - messages.length), from = offset;
+        const page = await askDated(() => client.getErroredMessages(c.id, size, since, from, { showAck }));
         offset += page.length;
         // A message erroring mid-read shifts the pages; skip the repeat.
         const added = page.filter(m => !seen.has(m.messageId));
         for (const m of added) seen.add(m.messageId);
         messages.push(...added);
-        // The count can exceed what is readable (pruned messages); stop at a page with nothing new.
-        if (added.length === 0) break;
+        // An overlapping request can empty a page too, so ask again; but the count can also exceed what is readable (pruned messages).
+        if (added.length === 0) misses++;
       }
       messages.sort((a, b) => a.messageId - b.messageId);
       left -= messages.length;
-      channels.push(redact({ id: c.id, name: c.name, errored: c.errored, messages }));
+      channels.push(redact({ id: c.id, name: c.name, errored, messages }));
     }
     if (flags.json) {
-      writeJson({ kind: 'errors', ...header, since: since.toISOString(), logAck: showAck, checked: selected.length, neverDeployed, channels });
+      writeJson({ kind: 'errors', ...header, since: since.toISOString(), logAck: showAck, checked: selected.length, neverDeployed, channels, unknown });
       return;
     }
     const sinceText = flags.since ?? DEFAULT_ERRORS_SINCE;
-    if (channels.length === 0) process.stdout.write(`no errored messages in ${selected.length} channel(s) since ${since.toISOString()} (${sinceText})\n`);
+    const known = selected.length - unknown.length;
+    if (channels.length === 0 && (known > 0 || unknown.length === 0)) process.stdout.write(`no errored messages in ${known} channel(s) since ${since.toISOString()} (${sinceText})\n`);
     for (const c of channels) process.stdout.write(`${formatChannelErrors(c)}\n`);
+    if (unknown.length) process.stdout.write(`${formatUnknownErrors(unknown)}\n`);
     if (left === 0 && channels.some(c => c.messages.length < c.errored)) process.stderr.write(`note: showing at most ${limit} message(s); raise --limit (up to ${MAX_LIMIT}) or narrow with --channel or --since\n`);
     if (neverDeployed.length) process.stderr.write(`note: never deployed, so no messages: ${neverDeployed.join(', ')}\n`);
   });

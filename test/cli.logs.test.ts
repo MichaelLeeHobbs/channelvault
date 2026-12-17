@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ACK_WITHHELD, RESPONSE_DATA_WITHHELD } from '../src/client/logs.js';
@@ -32,12 +33,13 @@ function serverLog(items: Array<{ id: number; level?: string; message: string; t
   return { status: 200, body: { list: list.length ? { 'com.mirth.connect.plugins.serverlog.ServerLogItem': list } : null } };
 }
 
-let dir: string, mirth: FakeMirth, env: NodeJS.ProcessEnv, handlers: Array<(r: FakeRequest) => FakeResponse | undefined>;
+type Reply = FakeResponse | undefined;
+let dir: string, mirth: FakeMirth, env: NodeJS.ProcessEnv, handlers: Array<(r: FakeRequest) => Reply | Promise<Reply>>;
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'channelvault-logs-'));
   mirth = await startFakeMirth(config());
   handlers = [];
-  mirth.onRequest = (r) => { for (const h of handlers) { const res = h(r); if (res) return res; } };
+  mirth.onRequest = async (r) => { for (const h of handlers) { const res = await h(r); if (res) return res; } };
   env = { MIRTH_HOST: '127.0.0.1', MIRTH_PORT: String(mirth.port), MIRTH_USER: 'u', MIRTH_PASS: PASSWORD, MIRTH_PROFILE: '' };
 });
 afterEach(async () => {
@@ -281,6 +283,7 @@ describe('logs errors', () => {
   beforeEach(() => {
     on('/channels/c1/messages/count', () => ({ status: 200, body: { long: 2 } }));
     on('/channels/c2/messages/count', () => ({ status: 200, body: { long: 0 } }));
+    on('/channels/c2/messages', () => ({ status: 200, body: { list: null } }));
     on('/channels/c3/messages/count', () => ({ status: 500, raw: fixtureText('count.notdeployed.3.12.0.xml') }));
     on('/channels/c1/messages', () => {
       const json = fixture('messages.error.4.5.2.json') as { list: { message: Array<{ connectorMessages: { entry: { connectorMessage: Record<string, unknown> } } }> } };
@@ -336,6 +339,92 @@ describe('logs errors', () => {
     on('/extensions/dashboardstatus/connectionLogs/c1', () => ({ status: 200, body: { 'linked-list': null } }));
     const conns = await run('logs', 'connections', '--channel', 'ADT Router', '--dotenv', envFile, '--json');
     expect((JSON.parse(conns.stdout) as { channels: Array<{ name: string }> }).channels).toEqual([{ id: 'c1', name: 'ADT <redacted>' }]);
+  });
+
+  describe('when Mirth misreads the date of an overlapping request', () => {
+    type Doc = { checked: number; neverDeployed: string[]; channels: Array<{ name: string; errored: number; messages: Array<{ messageId: number }> }>; unknown: unknown[] };
+    const HOUR = 3_600_000;
+    /** When each channel's errored messages were received, oldest first. */
+    let stored: Record<string, number[]>;
+    let falseZeros: number, emptyPages: number, failures: number, overlapped: boolean;
+    beforeEach(() => {
+      stored = { c1: [Date.now() - 2 * HOUR, Date.now() - HOUR], c2: [Date.now() - 48 * HOUR], c3: [] };
+      falseZeros = emptyPages = failures = 0;
+      overlapped = false;
+      let dated = 0;
+      handlers.unshift(async (r) => {
+        const [, id, count] = /^\/api\/channels\/(c\d)\/messages(\/count)?$/.exec(r.path) ?? [];
+        if (id === undefined) return undefined;
+        let received = stored[id]!.map((time, i) => ({ messageId: i + 1, time }));
+        if (r.query.startDate !== undefined) {
+          if (++dated > 1) overlapped = true;
+          await delay(20);
+          dated--;
+          if (failures-- > 0) return { status: failures % 2 ? 404 : 500, body: { message: 'Request failed.' } };
+          received = received.filter(m => m.time >= Date.parse(r.query.startDate!));
+        }
+        if (count) return { status: 200, body: { long: falseZeros-- > 0 ? 0 : received.length } };
+        if (r.query.startDate !== undefined && emptyPages-- > 0) return { status: 200, body: { list: null } };
+        const page = received.reverse().slice(Number(r.query.offset), Number(r.query.offset) + Number(r.query.limit));
+        const message = page.map(m => ({ messageId: m.messageId, receivedDate: { time: m.time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
+        return { status: 200, body: { list: message.length ? { message } : null } };
+      });
+    });
+    async function errors(...args: string[]): Promise<Doc> {
+      const r = await run('logs', 'errors', '--json', ...args);
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(r.stdout) as Doc;
+    }
+    const shown = (doc: Doc) => doc.channels.map(c => [c.name, c.errored, c.messages.map(m => m.messageId)]);
+
+    it('never overlaps its own dated requests', async () => {
+      stored = { c1: stored.c1!, c2: stored.c1!, c3: stored.c1! };
+      const doc = await errors();
+      expect(shown(doc)).toEqual([['ADT Router', 2, [1, 2]], ['Lab Feed', 2, [1, 2]], ['Never Deployed', 2, [1, 2]]]);
+      expect(overlapped, 'overlapping counts make Mirth 4.5.2 answer 0 for channels that have errors').toBe(false);
+    });
+
+    it('counts again when the newest errored message contradicts a zero', async () => {
+      falseZeros = 1;
+      const doc = await errors('--channel', 'ADT Router');
+      expect(shown(doc)).toEqual([['ADT Router', 2, [1, 2]]]);
+      expect(doc.unknown).toEqual([]);
+    });
+
+    it('accepts a zero when the newest errored message is older than the window, reading only its date', async () => {
+      const doc = await errors('--channel', 'Lab Feed');
+      expect(doc).toMatchObject({ checked: 1, channels: [], unknown: [] });
+      const reads = mirth.requests.filter(r => r.path === '/api/channels/c2/messages').map(r => r.query);
+      expect(reads).toEqual([{ status: 'ERROR', limit: '1', offset: '0', includeContent: 'false' }]);
+    });
+
+    it('lists a channel as unknown, not as free of errors, when every count is contradicted', async () => {
+      falseZeros = Infinity;
+      const envFile = path.join(dir, 'names.env');
+      await writeFile(envFile, 'SECRET_WORD=Router\nOTHER=contradicted\n');
+      const doc = await errors('--dotenv', envFile);
+      expect(doc).toMatchObject({ checked: 3, channels: [], neverDeployed: [] });
+      expect(doc.unknown).toEqual([{ id: 'c1', name: 'ADT <redacted>', errored: null, unknownReason: 'count-contradicted' }]);
+      const text = await run('logs', 'errors');
+      expect(text.status, text.stderr).toBe(0);
+      expect(text.stdout).toMatch(/^no errored messages in 2 channel\(s\) since .*\nunknown: 1 channel\(s\)\n {2}ADT Router: .*run it again\n$/);
+      const alone = await run('logs', 'errors', '--channel', 'ADT Router');
+      expect(alone.stdout).not.toContain('no errored messages in');
+    });
+
+    it('asks again when a dated request fails with a 404 or 500, and fails when it keeps failing', async () => {
+      failures = 2;
+      expect(shown(await errors('--channel', 'ADT Router'))).toEqual([['ADT Router', 2, [1, 2]]]);
+      failures = Infinity;
+      const r = await run('logs', 'errors', '--channel', 'ADT Router');
+      expect(r.status).toBe(1);
+      expect(r.stdout).not.toContain('no errored messages');
+    });
+
+    it('asks again for a page of errored messages that comes back empty', async () => {
+      emptyPages = 2;
+      expect(shown(await errors('--channel', 'ADT Router'))).toEqual([['ADT Router', 2, [1, 2]]]);
+    });
   });
 
   describe("a receiver's acknowledgment", () => {

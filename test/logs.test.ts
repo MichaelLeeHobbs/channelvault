@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ACK_WITHHELD, connectionLogItemsOf, countOf, erroredMessagesOf, eventsOf, RESPONSE_DATA_WITHHELD, serverLogItemsOf, withholdAck } from '../src/client/logs.js';
 import { mirthDate } from '../src/client/index.js';
-import { atLeast, eventLevels, mapLimit, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
+import { atLeast, eventLevels, MAX_LIMIT, parseInterval, parseLimit, parseSince, redactDeep } from '../src/logs.js';
 import { redactServerText, scrub, serverTextSecrets } from '../src/secrets/scrub.js';
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/logs/${name}`, import.meta.url), 'utf8'));
@@ -327,16 +327,3 @@ describe('redacting server text', () => {
   });
 });
 
-describe('mapLimit', () => {
-  it('keeps input order and never runs more than the limit at once', async () => {
-    let running = 0, peak = 0;
-    const out = await mapLimit([5, 1, 4, 2, 3, 0, 6], 3, async (n) => {
-      peak = Math.max(peak, ++running);
-      await new Promise(r => setTimeout(r, n));
-      running--;
-      return n * 10;
-    });
-    expect(out).toEqual([50, 10, 40, 20, 30, 0, 60]);
-    expect(peak).toBe(3);
-  });
-});

@@ -103,7 +103,7 @@ Add the same scoping options to a plan that the write will use: `--channel <name
    - Either way the push plans again after logging in and refuses `[plan-stale]`, changing nothing, unless the new plan has the same hash. Then plan again and check the new plan the same way.
    - A push updates `revision` fields and `channelvault.json` to match the server. Keep those edits, and commit the files `baselineFiles` lists with your change.
    - A push that fails part-way prints no document: the undo command is in the error text (MCP: `messages`).
-5. **Verify** after a deploy: `logs errors <tree> --since 30m --json` and `logs server <tree> --level WARN --json`, then `diff` (exit 0) and another `push --plan-only` (no changes).
+5. **Verify** after a deploy: `logs errors <tree> --since 30m --json` and `logs server <tree> --level WARN --json`, then `diff` (exit 0) and another `push --plan-only` (no changes). A channel in the `unknown` list of `logs errors` may have errors Mirth didn't count: run it again before you report none.
 
 Pausing or starting channels follows the same loop with `channel <action> --plan-only --json` (MCP: `channel_plan`, then `channel_state`). To pause the upstream channels for the length of a push, plan it with `--pause <channel>` instead.
 

@@ -186,11 +186,11 @@ export interface MirthClientExt extends MirthClient {
   /**
    * Messages received since `since`, or with `status` only those with a connector in that status;
    * null when the channel has never been deployed, so it has no message store.
-   * With `since`, never overlap two calls: see `windowCount`.
+   * With `since`, never overlap two calls: see `checkedCount`.
    */
   countMessages(channelId: string, filter?: { status?: 'ERROR'; since?: Date }): Promise<number | null>;
-  /** When the newest message still stored was received; null when none is. Only the date is kept. */
-  getNewestReceivedDate(channelId: string): Promise<Date | null>;
+  /** When the newest message still stored was received, or with `status` the newest with a connector in it; null when none is. Only the date is kept. */
+  getNewestReceivedDate(channelId: string, filter?: { status?: 'ERROR' }): Promise<Date | null>;
   /** The newest `limit` errored messages, reduced to their error text (see `erroredMessagesOf`). */
   getErroredMessages(channelId: string, limit: number, since?: Date, offset?: number, options?: ErroredMessagesOptions): Promise<ErroredMessage[]>;
 }
@@ -582,9 +582,9 @@ class MirthClientImpl implements MirthClientExt {
     return response ? countOf(await this.readJson(response, 'message count'), 'message count') : null;
   }
 
-  async getNewestReceivedDate(channelId: string): Promise<Date | null> {
+  async getNewestReceivedDate(channelId: string, { status }: { status?: 'ERROR' } = {}): Promise<Date | null> {
     const response = await this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages`, {
-      query: { limit: 1, offset: 0, includeContent: false },
+      query: { status, limit: 1, offset: 0, includeContent: false },
       headers: { Accept: 'application/json' },
     });
     return receivedDateOf(await this.readJson(response, 'messages'));
