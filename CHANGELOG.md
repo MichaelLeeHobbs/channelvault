@@ -6,7 +6,7 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ### Added
 
-- **`stats`: which channels still get traffic** ([#72](https://github.com/MichaelLeeHobbs/channelvault/issues/72)). `channelvault stats [dir]` and the MCP tool `stats` show what each channel received, filtered, sent and errored, since the statistics were last cleared and in its lifetime, undeployed and disabled channels included. `--since 30d` adds how many stored messages each channel received in that window, and `--zero-only` lists only the channels that received none. A zero Mirth can't prove (message storage disabled, metadata pruned sooner than the window, a saved change not redeployed, all its messages removed) is listed as unknown with the reason, never as no traffic. `--channel` and `--json` work as for `logs`.
+- **`stats`: which channels still get traffic** ([#72](https://github.com/MichaelLeeHobbs/channelvault/issues/72)). `channelvault stats [dir]` and the MCP tool `stats` show what each channel received, filtered, sent and errored, since the statistics were last cleared and in its lifetime, undeployed and disabled channels included. `--since 30d` adds how many stored messages each channel received in that window, and `--zero-only` lists only the channels that received none. A channel is listed as unknown, with the reason, when its message storage is disabled, its metadata is pruned sooner than the window, a saved change is not redeployed, or it is never pruned and yet all its messages are gone. On a channel whose metadata is pruned, messages removed by hand can't be told from no traffic, so it is listed as having received none. `--channel` and `--json` work as for `logs`.
 
 ### Changed
 

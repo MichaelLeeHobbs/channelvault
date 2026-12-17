@@ -598,7 +598,7 @@ channelvault stats --profile prod --since 30d --zero-only        # channels that
 channelvault stats --profile prod --channel "ADT Router" --since 7d --json
 ```
 
-**A channel is listed as unknown, not as zero, when Mirth can't prove that nothing arrived.** Check those another way before you turn anything off.
+**A channel is listed as unknown, not as zero, when its settings or its message store show that the count can't be trusted.** Check those another way before you turn anything off. Messages removed by hand don't always show: see the details below.
 
 <details>
 <summary>What each count means, and when a window count is unknown</summary>
