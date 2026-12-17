@@ -4,6 +4,10 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- **The README's MCP setup says what has to be installed, and what a "connection closed" means** ([#70](https://github.com/MichaelLeeHobbs/channelvault/issues/70)). `npx --no channelvault mcp` runs only an installed copy, so it failed with an npm 404 when nothing was installed, and with an exited server when the copy was older than 0.3.0-rc.11, which has no `mcp` command; the client showed only "connection closed". The "MCP server" section now says to install first (globally, or as a dev dependency; Claude Desktop needs the global install), why `--no` stays, and how to find the cause with `npx --no channelvault -- --version` (without the `--`, npx prints npm's own version). A new test starts `channelvault mcp` over real stdio and checks that stdout holds only JSON-RPC. No version check was added: published versions can't change, and a version that has `mcp` never hits the error.
+
 ### Changed
 
 - **Agents push when the person tells them to.** `docs/agents.md` and the section `init-agents` writes used to keep pushes from the shell for a person. Now an agent told to push plans it, then applies that plan with its hash, and asks first when the plan holds anything it wasn't told to do. `restore`, `adopt` and profile changes are still a person's, and the Claude Code rules are unchanged: they deny those and ask before each MCP write. To update a repository that has the section, run `init-agents` again with `--force`.

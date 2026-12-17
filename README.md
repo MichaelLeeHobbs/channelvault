@@ -98,13 +98,15 @@ Rerun with --extract-secrets to move them to /srv/mirth/.env, or list false posi
 
 `channelvault mcp [root]` serves channelvault to an AI agent over the [Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout. The agent's client starts it; you don't run it yourself. Each tool runs the CLI's `--json` form of a command, so it behaves exactly as the command does, with the same checks, profiles and reason codes.
 
+Install channelvault first, with `@next` until 0.3.0 is final (the `mcp` command is in 0.3.0-rc.11 and later, and `latest` is still 0.2.1): globally with `npm install -g @ubercode/channelvault@next`, or in the project with `npm install -D @ubercode/channelvault@next`. The commands below use `npx --no channelvault`: `--no` makes npx run the copy that is already installed, the project's if there is one and otherwise the global one, and never download anything. Without `--no`, npx would look up a package named `channelvault` on npm, which isn't this one.
+
 **Claude Code**, from the repository holding your trees (the folder it starts in is the root):
 
 ```
 claude mcp add --scope project channelvault -- npx --no channelvault mcp
 ```
 
-**Claude Desktop** (`claude_desktop_config.json`) can't choose the folder a server starts in, so name the root:
+**Claude Desktop** (`claude_desktop_config.json`) can't choose the folder a server starts in, so it needs the global install (a copy installed only in the project isn't found from where Desktop starts it), and the config must name the root:
 
 ```json
 {
@@ -115,6 +117,17 @@ claude mcp add --scope project channelvault -- npx --no channelvault mcp
 ```
 
 Use `channelvault` as the command instead of `npx` when it is installed globally. On Windows, use `npx.cmd` or `channelvault.cmd` if the client can't find the command.
+
+**"Connection closed", or the server never starts?** The client hides the reason, so run the check yourself, in the folder the client starts it in (for Claude Desktop, a folder with no project copy of channelvault). The `--` matters: without it npx answers `--version` itself and prints npm's version.
+
+```
+npx --no channelvault -- --version
+```
+
+- If it prints an npm `404` or an error that the package isn't found, nothing is installed where npx looks: install it as above.
+- If it prints a version below 0.3.0-rc.11, that copy has no `mcp` command, and the server exits at once. Install `@ubercode/channelvault@next`; without `@next`, npm installs 0.2.1 until 0.3.0 is final.
+- A copy installed in the project wins over a newer global one. If the version printed is older than the one you installed globally, update or remove the project's copy.
+- If the version is fine, run `npx --no channelvault mcp <root>` in a terminal: the server's banner, or the reason it refused to start (a root folder that doesn't exist, say), goes to stderr.
 
 <details>
 <summary>The 14 tools, and the command each one runs</summary>
