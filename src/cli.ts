@@ -32,6 +32,7 @@ import {
   atLeast, COUNT_CONCURRENCY, DEFAULT_ERRORS_SINCE, ERRORS_PAGE, mapLimit, DEFAULT_INTERVAL_S, eventLevels, formatChannelErrors, formatConnectionItem, formatEvent, formatServerItem, LEVELS,
   matchesGrep, MAX_INTERVAL_S, MAX_LIMIT, MIN_INTERVAL_S, OUTCOMES, parseInterval, parseLimit, parseSince, redactDeep, DEFAULT_LIMIT, type ChannelErrors, type Level,
 } from './logs.js';
+import { formatStats, formatZeroOnly, isDeployed, statsRow, storageModeOf, windowCount, type StatsRow } from './stats.js';
 import { connectionJson, describeConnection, profileOwning, profilesFor, resolveConnection, urlOf, type Connection, type ConnectionFlags } from './connection.js';
 import {
   credentialsFile, formatFingerprint, isLoopback, loadProfiles, normalizeFingerprint, PROFILE_NAME, profileProblems, profilesFile,
@@ -2402,7 +2403,7 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
     const selected = flags.channel?.length
       ? await channelsOnServer(client, flags.channel, idsAndNames)
       : [...idsAndNames].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-    const counted = await mapLimit(selected, COUNT_CONCURRENCY, async c => ({ ...c, errored: await client.countErroredMessages(c.id, since) }));
+    const counted = await mapLimit(selected, COUNT_CONCURRENCY, async c => ({ ...c, errored: await client.countMessages(c.id, { status: 'ERROR', since }) }));
     const neverDeployed = counted.filter(c => c.errored === null).map(c => redact(c.name));
     let left = limit;
     const channels: ChannelErrors[] = [];
@@ -2439,14 +2440,65 @@ async function logsErrors(dir: string | undefined, flags: LogFlags): Promise<voi
   });
 }
 
+interface StatsFlags extends LogFlags {
+  zeroOnly?: boolean;
+}
+
+async function stats(dir: string | undefined, flags: StatsFlags): Promise<void> {
+  if (flags.zeroOnly && flags.since === undefined) {
+    fail('listing only the channels that received nothing needs a window to check', 'flag-conflict', 'add --since, for example --since 30d');
+  }
+  const now = new Date();
+  const since = flags.since === undefined ? null : parseSince(flags.since, now);
+  await withLogSession(dir, flags, async ({ client, header, redact }) => {
+    const statuses = new Map((await client.getChannelStatistics()).map(s => [s.channelId, s]));
+    const settings = await client.getChannelSettings();
+    const names = new Map([...statuses.values()].map(s => [s.channelId, s.channelName]));
+    const selected = flags.channel?.length
+      ? (await channelsOnServer(client, flags.channel, names)).map(c => statuses.get(c.id)!)
+      : [...statuses.values()].sort((a, b) => a.channelName.localeCompare(b.channelName));
+    const rows: StatsRow[] = [];
+    // One channel at a time: overlapping counts can each get a wrong answer (see windowCount).
+    for (const status of selected) {
+      const window = since && await windowCount({
+        count: () => client.countMessages(status.channelId, { since }),
+        newestReceived: () => client.getNewestReceivedDate(status.channelId),
+        since,
+        now,
+        deployed: isDeployed(status),
+        revisionDelta: status.revisionDelta,
+        pruneMetaDataDays: settings.get(status.channelId)?.pruneMetaDataDays ?? null,
+        lifetimeReceived: status.lifetime.received,
+        storageMode: async () => storageModeOf(await client.getChannel(status.channelId)),
+      });
+      // Only the names are free text; a secret whose value is a word such as STARTED must not rewrite the rest.
+      rows.push(statsRow({ ...status, channelName: redact(status.channelName), connectors: status.connectors.map(c => ({ ...c, name: redact(c.name) })) }, settings.get(status.channelId), window));
+    }
+    const channels = flags.zeroOnly ? rows.filter(r => r.receivedInWindow === 0) : rows;
+    const unknown = flags.zeroOnly ? rows.filter(r => r.receivedInWindow === null) : null;
+    if (flags.json) {
+      writeJson({ kind: 'stats', ...header, since: since?.toISOString() ?? null, checked: rows.length, channels, unknown });
+      return;
+    }
+    if (unknown) {
+      process.stdout.write(`${formatZeroOnly(channels, unknown, rows.length, since!)}\n`);
+      return;
+    }
+    if (since) process.stdout.write(`window: since ${since.toISOString()} (${flags.since})\n`);
+    for (const row of rows) process.stdout.write(`${formatStats(row)}\n`);
+  });
+}
+
 const logsCommand = program.command('logs').description('Read the server log, connection log, audit events and channel errors (reads only)');
 const LOG_TREE_ARG = "working-tree directory (optional; selects the tree's profile and checks it is that installation)";
 const LIMIT_HELP = `most items to show, 1 to ${MAX_LIMIT} (default ${DEFAULT_LIMIT})`;
 const levelOption = (help: string) => new Option('--level <level>', help).choices(LEVELS);
 
+const addRedactionFlag = (cmd: Command): Command =>
+  cmd.option('--dotenv <path>', "env file whose values are redacted from the output (default: the tree's or the profile's)");
+
 function addLogFlags(cmd: Command, follow: boolean): Command {
-  addConnectionFlags(cmd)
-    .option('--dotenv <path>', "env file whose values are redacted from the output (default: the tree's or the profile's)")
+  addRedactionFlag(addConnectionFlags(cmd))
     .option('--limit <n>', LIMIT_HELP)
     .option('--json', follow ? 'print one JSON document; with --follow, one JSON object per line' : 'print the result as one JSON document on stdout', false);
   if (follow) {
@@ -2484,6 +2536,14 @@ addLogFlags(logsCommand.command('errors')
   .option('--channel <name>', 'only this channel, by exact name or id (repeatable)', collect)
   .option('--since <when>', `window start: a duration ago (30m, 1h, 2d) or an ISO 8601 date-time (default ${DEFAULT_ERRORS_SINCE})`), false)
   .action((dir: string | undefined, flags: LogFlags) => logsErrors(dir, flags));
+
+addJsonFlag(addRedactionFlag(addConnectionFlags(program.command('stats')
+  .description('Per channel, what it received, filtered, sent and errored, and with --since whether it received anything in that window (reads only)')
+  .argument('[dir]', LOG_TREE_ARG)
+  .option('--since <when>', 'also count the messages received since a duration ago (30m, 1h, 30d) or an ISO 8601 date-time')
+  .option('--channel <name>', 'only this channel, by exact name or id (repeatable)', collect)
+  .option('--zero-only', 'with --since: list only the channels that received nothing, and separately those Mirth can\'t tell', false))))
+  .action((dir: string | undefined, flags: StatsFlags) => stats(dir, flags));
 
 addJsonFlag(addEnvFlag(addConnectionFlags(
   program

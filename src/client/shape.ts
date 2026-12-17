@@ -12,3 +12,6 @@ export function wrapped(json: unknown, key: string, what: string): Record<string
   if (typeof inner !== 'object' || Array.isArray(inner)) throw new Error(`invalid ${what} response: "${key}" is not an object`);
   return inner as Record<string, unknown>;
 }
+
+/** A number, or a string of digits; null for anything else. */
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null);

@@ -166,6 +166,14 @@ export const COMMAND_HELP: Record<string, CommandHelp> = {
     ],
     readme: 'logs',
   },
+  stats: {
+    examples: [
+      { run: 'channelvault stats ./mirth', note: 'every channel, undeployed ones included' },
+      { run: 'channelvault stats --profile prod --since 30d --zero-only', note: 'before disabling or deleting channels' },
+      { run: 'channelvault stats --profile prod --channel "ADT Router" --since 7d --json' },
+    ],
+    readme: 'stats',
+  },
   diff: {
     examples: [
       { run: 'channelvault diff ./mirth', note: "the tree's installation picks the profile" },
