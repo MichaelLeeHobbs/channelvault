@@ -182,6 +182,7 @@ export interface MirthClientExt extends MirthClient {
   getServerLogs(fetchSize: number, lastLogId?: number): Promise<ServerLogItem[]>;
   /** Connector state changes, in memory; with `lastLogId` Mirth returns every newer item and ignores `fetchSize`. */
   getConnectionLogs(fetchSize: number, opts?: { lastLogId?: number; channelId?: string }): Promise<ConnectionLogItem[]>;
+  /** The newest `limit` events that match, oldest first. */
   getEvents(filter: EventFilter): Promise<EventItem[]>;
   /**
    * Messages received since `since`, or with `status` only those with a connector in that status;
@@ -556,17 +557,23 @@ class MirthClientImpl implements MirthClientExt {
   }
 
   async getEvents(filter: EventFilter): Promise<EventItem[]> {
+    const { since } = filter;
     const response = await this.request('GET', '/events', {
       query: {
         limit: filter.limit,
-        startDate: filter.since ? mirthDate(filter.since) : undefined,
+        // On SQL Server and Oracle, Mirth 4.5.2 ignores a limit sent without an offset and returns every event.
+        offset: 0,
         level: filter.levels,
         name: filter.name,
         outcome: filter.outcome,
       },
       headers: { Accept: 'application/json' },
     });
-    return eventsOf(await this.readJson(response, 'events'));
+    const events = eventsOf(await this.readJson(response, 'events'));
+    // Never send `since`: Mirth can misread a date (see `checkedCount`), and it
+    // answers with the highest ids first, so these hold all it would pick by date
+    // unless the server's clock was set back.
+    return since ? events.filter(e => !(Date.parse(e.date) < since.getTime())) : events;
   }
 
   async countMessages(channelId: string, { status, since }: { status?: 'ERROR'; since?: Date } = {}): Promise<number | null> {

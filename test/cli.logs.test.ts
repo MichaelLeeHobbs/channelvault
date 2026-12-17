@@ -250,7 +250,7 @@ describe('logs events', () => {
     expect(doc).toMatchObject({ kind: 'events', since: '2026-11-30T00:00:00.000Z' });
     expect(doc.items.length).toBeGreaterThan(0);
     const url = mirth.requests.find(q => q.path === '/api/events')!;
-    expect(url.query).toMatchObject({ limit: '5', startDate: '2026-11-30T00:00:00.000+0000', name: 'login', outcome: 'FAILURE' });
+    expect(url.query).toEqual({ limit: '5', offset: '0', level: 'ERROR', name: 'login', outcome: 'FAILURE' });
     // Mirth's level filter is an exact set, so a minimum of WARN is both levels.
     expect(url.queryAll.level).toEqual(['WARNING', 'ERROR']);
   });
@@ -271,6 +271,73 @@ describe('logs events', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).not.toContain('SmtpPw-Probe-77');
     expect((JSON.parse(r.stdout) as { items: Array<{ attributes: Record<string, string> }> }).items[0]!.attributes.settings).toContain('smtpPassword=<redacted>');
+  });
+
+  describe('--since, when Mirth misreads the date of a request that overlaps another', () => {
+    const SINCE = Date.parse('2026-12-01T10:00:00.000Z');
+    const MINUTE = 60_000;
+    /** When each event happened, by id from 1. */
+    let stored: number[];
+    let misread: 'as a later date' | 'as an earlier date' | 'with an HTTP 500';
+    beforeEach(() => {
+      on('/events', (r) => {
+        let events = stored.map((time, i) => ({ id: i + 1, eventTime: { time, timezone: 'Etc/UTC' }, level: 'INFORMATION', name: 'Login', outcome: 'SUCCESS' }));
+        if (r.query.startDate !== undefined) {
+          if (misread === 'with an HTTP 500') return { status: 500, body: { message: 'Request failed.' } };
+          const from = Date.parse(r.query.startDate) + (misread === 'as a later date' ? 1 : -1) * 90 * MINUTE;
+          events = events.filter(e => e.eventTime.time >= from);
+        }
+        const event = events.reverse().slice(0, Number(r.query.limit));
+        return { status: 200, body: { list: event.length ? { event } : null } };
+      });
+    });
+    async function ids(...args: string[]): Promise<number[]> {
+      const r = await run('logs', 'events', '--since', new Date(SINCE).toISOString(), '--json', ...args);
+      expect(r.status, r.stderr).toBe(0);
+      return (JSON.parse(r.stdout) as { items: Array<{ id: number }> }).items.map(i => i.id);
+    }
+
+    it('lists the events when Mirth would fail the dated request', async () => {
+      misread = 'with an HTTP 500';
+      stored = [SINCE - MINUTE, SINCE + MINUTE];
+      expect(await ids()).toEqual([2]);
+    });
+
+    it('lists the events when Mirth would answer with none', async () => {
+      misread = 'as a later date';
+      stored = [SINCE - MINUTE, SINCE + MINUTE, SINCE + 2 * MINUTE];
+      expect(await ids()).toEqual([2, 3]);
+    });
+
+    it('lists every event when Mirth would leave some out', async () => {
+      misread = 'as a later date';
+      stored = [SINCE + MINUTE, SINCE + 100 * MINUTE];
+      expect(await ids()).toEqual([1, 2]);
+    });
+
+    it('lists no event from before the window, and one from its first millisecond', async () => {
+      misread = 'as an earlier date';
+      stored = [SINCE - 1, SINCE];
+      expect(await ids()).toEqual([2]);
+    });
+
+    it('lists nothing when every event is older than the window', async () => {
+      misread = 'as an earlier date';
+      stored = [SINCE - 2 * MINUTE, SINCE - MINUTE];
+      expect(await ids()).toEqual([]);
+    });
+
+    it('lists an event whose date is missing, since it may be in the window', async () => {
+      on('/events', () => ({ status: 200, body: { list: { event: { id: 7, level: 'INFORMATION', name: 'Login', outcome: 'SUCCESS' } } } }));
+      handlers.reverse();
+      expect(await ids()).toEqual([7]);
+    });
+
+    it('keeps the newest --limit events of a window with more', async () => {
+      misread = 'as a later date';
+      stored = [SINCE - MINUTE, SINCE + MINUTE, SINCE + 2 * MINUTE, SINCE + 3 * MINUTE];
+      expect(await ids('--limit', '2')).toEqual([3, 4]);
+    });
   });
 
   it('refuses a --since it cannot read', async () => {
