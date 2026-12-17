@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { inject } from 'vitest';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 export interface CliResult { status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
 
 export function startCli(args: string[], env: NodeJS.ProcessEnv = {}, terminal = false) {
   const runtime = terminal ? ['--require', fileURLToPath(new URL('./terminal.cjs', import.meta.url))] : [];
-  const child = spawn(process.execPath, [...runtime, '--import', 'tsx', 'src/cli.ts', ...args], {
+  const child = spawn(process.execPath, [...runtime, inject('cliPath'), ...args], {
     cwd: repo, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
