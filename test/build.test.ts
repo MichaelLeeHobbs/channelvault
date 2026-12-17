@@ -12,7 +12,7 @@ let out: string;
 beforeAll(async () => {
   out = await mkdtemp(path.join(tmpdir(), 'channelvault-build-'));
   await build({ config: path.join(repo, 'tsup.config.ts'), outDir: out, dts: false, sourcemap: false, silent: true });
-}, 60_000);
+});
 
 afterAll(() => rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
@@ -22,8 +22,8 @@ async function loadedAtStart(file: string, seen = new Set<string>()): Promise<Se
   if (seen.has(file)) return packages;
   seen.add(file);
   const text = await readFile(path.join(out, file), 'utf8');
-  for (const [, from] of text.matchAll(/^import\s[^;]*?from\s*"([^"]+)";?$|^import\s*"([^"]+)";?$/gm)) {
-    if (!from) continue;
+  for (const match of text.matchAll(/^import\s[^;]*?from\s*"([^"]+)";?$|^import\s*"([^"]+)";?$/gm)) {
+    const from = match[1] ?? match[2]!;
     if (from.startsWith('./')) for (const p of await loadedAtStart(from.slice(2), seen)) packages.add(p);
     else packages.add(from);
   }
