@@ -3,7 +3,7 @@
  * stdin and stdout. test/mcp.test.ts uses an in-memory transport, so only this
  * file would catch a banner or log line on stdout, which breaks the client's parser.
  */
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -23,9 +23,11 @@ beforeEach(async () => {
 afterEach(async () => {
   const server = running;
   running = undefined;
-  if (!server || server.child.exitCode !== null || server.child.signalCode !== null) return;
-  server.child.kill();
-  await server.finished;
+  if (server && server.child.exitCode === null && server.child.signalCode === null) {
+    server.child.kill();
+    await server.finished;
+  }
+  await rm(root, { recursive: true, force: true });
 });
 
 describe('channelvault mcp over stdio', () => {
