@@ -72,7 +72,7 @@ beforeAll(async () => {
   expect(git('commit', '-q', '-m', 'pull').status).toBe(0);
   // afterEach deletes `dir`, which must never be a template.
   dir = '';
-}, 20_000); // a test's limit: the default 10 s is less than this takes on a runner as slow as issue #80's
+});
 afterAll(async () => {
   await mirth?.close();
   if (templates) await rm(templates, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

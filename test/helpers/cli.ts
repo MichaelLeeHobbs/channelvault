@@ -1,12 +1,15 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { inject } from 'vitest';
+
+import { TIME_LIMIT_MS } from './limits.js';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 export interface CliResult { status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }
 
 export function startCli(args: string[], env: NodeJS.ProcessEnv = {}, terminal = false) {
   const runtime = terminal ? ['--require', fileURLToPath(new URL('./terminal.cjs', import.meta.url))] : [];
-  const child = spawn(process.execPath, [...runtime, '--import', 'tsx', 'src/cli.ts', ...args], {
+  const child = spawn(process.execPath, [...runtime, inject('cliPath'), ...args], {
     cwd: repo, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
@@ -17,8 +20,9 @@ export function startCli(args: string[], env: NodeJS.ProcessEnv = {}, terminal =
     child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
   });
   // Bound a hung child independently of Vitest's timeout so failed tests do not
-  // leave background CLI processes behind.
-  const timeout = setTimeout(() => child.kill(), 30_000);
+  // leave background CLI processes behind. Sooner than the test's own limit, it
+  // would fail a test that a stalled runner only slowed down.
+  const timeout = setTimeout(() => child.kill(), TIME_LIMIT_MS);
   void finished.then(() => clearTimeout(timeout), () => clearTimeout(timeout));
   return {
     child, finished,

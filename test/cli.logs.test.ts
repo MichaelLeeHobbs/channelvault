@@ -116,7 +116,7 @@ describe('logs server', () => {
     expect(lastLogIds.slice(0, 3)).toEqual([undefined, '2', '3']);
     // Windows has no catchable SIGINT for a child; elsewhere Ctrl+C ends the tail cleanly.
     if (process.platform !== 'win32') expect(result.status, result.stderr).toBe(0);
-  }, 30_000);
+  });
 
   it('--follow notices the buffer starting again at id 1 after a Mirth restart, instead of dropping lines silently', async () => {
     let restarted = false;
@@ -134,7 +134,7 @@ describe('logs server', () => {
     const result = await cli.finished;
     expect(result.stderr).toContain('note: the server log started again');
     expect(result.stdout).toContain('after restart');
-  }, 30_000);
+  });
 
   it('--level filters on the real level even when an env value is a level name', async () => {
     const envFile = path.join(dir, 'odd.env');
@@ -225,7 +225,7 @@ describe('logs connections', () => {
     expect(result.stdout).toContain('auth <redacted> failed');
     expect(result.stdout).not.toContain(PASSWORD);
     expect(result.stdout).not.toContain('Lab Feed');
-  }, 30_000);
+  });
 
   it('a missing Dashboard Connector Status Monitor extension is [log-unavailable]', async () => {
     const r = await run('logs', 'connections');

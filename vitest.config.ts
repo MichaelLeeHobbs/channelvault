@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
+import { TIME_LIMIT_MS } from './test/helpers/limits.js';
+
 export default defineConfig({
   test: {
-    // Explode/implode tests do real file I/O; on Windows (with on-access AV
-    // scanning) a parallel run pushes them past the 5 s default.
-    testTimeout: 20_000,
+    testTimeout: TIME_LIMIT_MS,
+    hookTimeout: TIME_LIMIT_MS,
+    globalSetup: ['test/globalSetup.ts'],
     setupFiles: ['test/setup.ts'],
   },
 });
