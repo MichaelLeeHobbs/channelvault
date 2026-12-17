@@ -238,7 +238,7 @@ describe('push --pause', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('resume skipped: Router is still changing state');
     expect(r.stderr).toMatch(/1 channel\(s\) may still be paused: Router; resume them with: channelvault channel resume .* 'c1' /);
-  }, 20_000);
+  });
 
   it('pauses nothing when there is nothing to push or the push is refused', async () => {
     expect((await run(...pushArgs('--yes'))).stdout).toContain('nothing to push');

@@ -2,9 +2,10 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // Explode/implode tests do real file I/O; on Windows (with on-access AV
-    // scanning) a parallel run pushes them past the 5 s default.
-    testTimeout: 20_000,
+    // Windows CI runners stall: one held a test that starts no process, and normally takes under
+    // 0.3 s, for 15.7 s, and others past 20 s (issue #85). Hooks run the CLI too, so they get the same.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     globalSetup: ['test/globalSetup.ts'],
     setupFiles: ['test/setup.ts'],
   },
