@@ -38,6 +38,28 @@ export interface FakeRequest { method: string; path: string; body: string; query
 export interface FakeResponse { status: number; body?: unknown; raw?: string }
 type Obj = Record<string, Json>;
 
+/** A message as Mirth's JSON holds it. One without a `receivedDate` was received just now. */
+export interface FakeMessage { messageId: number; receivedDate?: { time: number; timezone: string }; connectorMessages?: unknown }
+
+/**
+ * Answers the message reads and counts of one channel as Mirth 4.5.2 does: by
+ * id, highest first, whatever the received dates say. `readDateAs` replaces the
+ * date in a request, for a server that misreads it.
+ */
+export function messageStore(channelId: string, messages: FakeMessage[], readDateAs: (sent: number, request: FakeRequest) => number = sent => sent): (request: FakeRequest) => FakeResponse | undefined {
+  const all = messages.map(m => ({ ...m, receivedDate: m.receivedDate ?? { time: Date.now(), timezone: 'UTC' } })).sort((a, b) => b.messageId - a.messageId);
+  return (r) => {
+    const path = `/api/channels/${channelId}/messages`;
+    if (r.path !== path && r.path !== `${path}/count`) return undefined;
+    const { startDate, maxMessageId = Infinity, offset = 0, limit = 20 } = r.query;
+    const from = startDate === undefined ? -Infinity : readDateAs(Date.parse(startDate), r);
+    const found = all.filter(m => m.receivedDate.time >= from && m.messageId <= Number(maxMessageId));
+    if (r.path !== path) return { status: 200, body: { long: found.length } };
+    const page = found.slice(Number(offset), Number(offset) + Number(limit));
+    return { status: 200, body: { list: page.length === 0 ? null : { message: page.length === 1 ? page[0] : page } } };
+  };
+}
+
 export interface FakeMirth {
   port: number;
   /** Current server configuration (what GET returns). */

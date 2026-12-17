@@ -1,7 +1,7 @@
 import type { ConnectionLogItem, ErroredMessage, EventItem, ServerLogItem } from './client/logs.js';
 import { ReasonError } from './profiles.js';
 import { redactServerText } from './secrets/scrub.js';
-import type { UnknownReason } from './stats.js';
+import { COUNT_CONTRADICTED, type UnknownReason } from './stats.js';
 
 export const DEFAULT_LIMIT = 100;
 /** Also the most an MCP tool may ask for: it keeps a whole log buffer out of an agent's context. */
@@ -124,7 +124,7 @@ export interface ChannelErrors {
   messages: ErroredMessage[];
 }
 
-/** A channel whose errored messages Mirth couldn't count, in the terms `stats` uses for its unknown channels. */
+/** A channel whose count of errored messages can't be trusted, in the terms `stats` uses for its unknown channels. */
 export interface UnknownErrors {
   id: string;
   name: string;
@@ -135,7 +135,7 @@ export interface UnknownErrors {
 export function formatUnknownErrors(unknown: UnknownErrors[]): string {
   return [
     `unknown: ${unknown.length} channel(s)`,
-    ...unknown.map(c => `  ${c.name}: the server counted no errored messages, but its newest errored message was received in the window; run it again`),
+    ...unknown.map(c => `  ${c.name}: ${COUNT_CONTRADICTED}`),
   ].join('\n');
 }
 

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { runCli } from './helpers/cli.js';
-import { startFakeMirth, type FakeMirth } from './helpers/fakeMirth.js';
+import { messageStore, startFakeMirth, type FakeMirth } from './helpers/fakeMirth.js';
 
 const NOT_DEPLOYED = readFileSync(new URL('./fixtures/logs/count.notdeployed.3.12.0.xml', import.meta.url), 'utf8');
 const DAY = 86_400_000;
@@ -49,14 +49,16 @@ const CHANNELS: Channel[] = [
 ];
 
 let dir: string, mirth: FakeMirth, env: NodeJS.ProcessEnv, channels: Channel[];
-let overlapped: boolean, falseZeros: number;
+let overlapped: boolean;
+/** What Mirth reads the date of the next counts as, one after the other; it reads the rest right. */
+let misread: number[];
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'channelvault-stats-'));
   mirth = await startFakeMirth({});
   channels = CHANNELS;
   overlapped = false;
-  falseZeros = 0;
+  misread = [];
   let counting = 0;
   mirth.onRequest = async (r) => {
     if (r.path === '/api/channels/statuses' && r.query.includeUndeployed === 'true') {
@@ -77,15 +79,13 @@ beforeEach(async () => {
     const { stored = [] } = channel;
     if (what === undefined) return { status: 200, body: { channel: { id, name: channel.name, properties: { messageStorageMode: channel.storage ?? 'PRODUCTION' } } } };
     if (stored === 'never') return { status: 500, raw: NOT_DEPLOYED };
-    if (what === '/messages') {
-      const newest = stored.at(-1);
-      return { status: 200, body: { list: newest === undefined ? null : { message: { messageId: stored.length, receivedDate: { time: newest, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { raw: { content: 'PHI-MARKER' } } } } } } } };
+    if (r.query.startDate !== undefined) {
+      if (++counting > 1) overlapped = true;
+      await delay(20);
+      counting--;
     }
-    if (++counting > 1) overlapped = true;
-    await delay(20);
-    counting--;
-    if (falseZeros-- > 0) return { status: 200, body: { long: 0 } };
-    return { status: 200, body: { long: stored.filter(t => t >= Date.parse(r.query.startDate!)).length } };
+    const messages = stored.map((time, i) => ({ messageId: i + 1, receivedDate: { time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { raw: { content: 'PHI-MARKER' } } } } }));
+    return messageStore(id!, messages, sent => misread.shift() ?? sent)(r);
   };
   env = { MIRTH_HOST: '127.0.0.1', MIRTH_PORT: String(mirth.port), MIRTH_USER: 'u', MIRTH_PASS: 'Sup3r-Secret-Pw', MIRTH_PROFILE: '' };
 });
@@ -129,16 +129,29 @@ describe('stats', () => {
     expect(overlapped, 'overlapping counts make Mirth 4.5.2 answer 0 for channels that have messages').toBe(false);
     const counts = mirth.requests.filter(r => r.path.endsWith('/messages/count'));
     expect(counts.every(r => r.query.status === undefined && r.query.startDate === doc.since!.replace('Z', '+0000'))).toBe(true);
-    const newest = mirth.requests.filter(r => r.path.endsWith('/messages'));
-    expect(newest.length).toBeGreaterThan(0);
-    expect(newest.every(r => r.query.includeContent === 'false' && r.query.limit === '1'), 'asks for one message and never its content').toBe(true);
+    const reads = mirth.requests.filter(r => r.path.endsWith('/messages'));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(r => r.query.includeContent === 'false' && Number(r.query.limit) <= 2 && r.query.startDate === undefined), 'asks for two messages at most, and never their content or a date').toBe(true);
     expect(requested(/^\/api\/channels\/(?!statuses)[^/]+$/).sort(), 'channels whose storage mode was read').toEqual(['dark', 'emptied', 'off', 'pruned', 'quiet']);
   });
 
-  it('counts again when the newest stored message contradicts a zero', async () => {
-    falseZeros = 1;
+  it('counts again when Mirth misreads the date and counts too few messages or too many', async () => {
+    misread = [Date.now(), 0, ago(1.5)];
     const doc = await json('--since', '7d', '--channel', 'Busy');
     expect(doc.channels).toEqual([expect.objectContaining({ channelName: 'Busy', receivedInWindow: 2 })]);
+    expect(misread).toEqual([]);
+  });
+
+  it('--zero-only lists a channel that received nothing, though Mirth first counts messages from before the window', async () => {
+    misread = [0];
+    const doc = await json('--since', '7d', '--zero-only', '--channel', 'Quiet');
+    expect(doc).toMatchObject({ channels: [{ channelName: 'Quiet', receivedInWindow: 0 }], unknown: [] });
+  });
+
+  it('--zero-only lists a channel as unknown when every count has messages from before the window', async () => {
+    misread = Array<number>(5).fill(0);
+    const doc = await json('--since', '7d', '--zero-only', '--channel', 'Quiet');
+    expect(doc).toMatchObject({ channels: [], unknown: [{ channelName: 'Quiet', receivedInWindow: null, unknownReason: 'count-contradicted' }] });
   });
 
   it('--zero-only lists the proven zeros, and the unknown ones apart, in JSON and in text', async () => {

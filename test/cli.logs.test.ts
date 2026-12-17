@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ACK_WITHHELD, RESPONSE_DATA_WITHHELD } from '../src/client/logs.js';
 import type { CanonicalConfig } from '../src/types.js';
-import { startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
+import { messageStore, startFakeMirth, type FakeMirth, type FakeRequest, type FakeResponse } from './helpers/fakeMirth.js';
 import { runCli, startCli } from './helpers/cli.js';
 
 const fixtureText = (name: string): string => readFileSync(new URL(`./fixtures/logs/${name}`, import.meta.url), 'utf8');
@@ -348,17 +348,15 @@ describe('logs events', () => {
 
 describe('logs errors', () => {
   beforeEach(() => {
-    on('/channels/c1/messages/count', () => ({ status: 200, body: { long: 2 } }));
-    on('/channels/c2/messages/count', () => ({ status: 200, body: { long: 0 } }));
-    on('/channels/c2/messages', () => ({ status: 200, body: { list: null } }));
-    on('/channels/c3/messages/count', () => ({ status: 500, raw: fixtureText('count.notdeployed.3.12.0.xml') }));
-    on('/channels/c1/messages', () => {
-      const json = fixture('messages.error.4.5.2.json') as { list: { message: Array<{ connectorMessages: { entry: { connectorMessage: Record<string, unknown> } } }> } };
-      const cm = json.list.message[0]!.connectorMessages.entry.connectorMessage;
-      cm.raw = { content: 'PID|1||PHI-MARKER-123^^^MRN||DOE^JANE' };
-      cm.encoded = { content: 'PHI-MARKER-123' };
-      return { status: 200, body: json };
-    });
+    const { list } = fixture('messages.error.4.5.2.json') as { list: { message: Array<{ messageId: number; connectorMessages: { entry: { connectorMessage: Record<string, unknown> } } }> } };
+    const cm = list.message[0]!.connectorMessages.entry.connectorMessage;
+    cm.raw = { content: 'PID|1||PHI-MARKER-123^^^MRN||DOE^JANE' };
+    cm.encoded = { content: 'PHI-MARKER-123' };
+    const { messageId, connectorMessages } = list.message[0]!;
+    handlers.push(messageStore('c1', [{ messageId, connectorMessages }, { messageId: messageId - 1, connectorMessages }]), messageStore('c2', []));
+    const notDeployed = () => ({ status: 500, raw: fixtureText('count.notdeployed.3.12.0.xml') });
+    on('/channels/c3/messages', notDeployed);
+    on('/channels/c3/messages/count', notDeployed);
   });
 
   it('counts errored messages per channel and shows error text, never message content', async () => {
@@ -369,24 +367,18 @@ describe('logs errors', () => {
     expect(doc).toMatchObject({ kind: 'errors', checked: 3, neverDeployed: ['Never Deployed'] });
     expect(doc.channels.map(c => [c.name, c.errored])).toEqual([['ADT Router', 2]]);
     expect(doc.channels[0]!.messages[0]!.connectors[0]!.processing).toContain('Preprocessor Script error');
-    const asked = mirth.requests.find(q => q.path === '/api/channels/c1/messages')!;
+    const asked = mirth.requests.find(q => q.path === '/api/channels/c1/messages' && q.query.includeContent === 'true')!;
     expect(asked.query).toMatchObject({ status: 'ERROR', includeContent: 'true', limit: '2' });
     expect(asked.query.startDate).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+0000$/);
   });
 
   it('reads errored messages in pages of 50 and redacts their error text', async () => {
-    handlers.unshift(r => (r.path === '/api/channels/c1/messages/count' ? { status: 200, body: { long: 120 } } : undefined));
-    handlers.unshift(r => {
-      if (r.path !== '/api/channels/c1/messages') return undefined;
-      const offset = Number(r.query.offset), limit = Number(r.query.limit);
-      const message = Array.from({ length: limit }, (_, i) => ({ messageId: 1000 - offset - i, connectorMessages: { entry: { int: 0, connectorMessage: {
-        metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: `failed with ${PASSWORD}` } } } } }));
-      return { status: 200, body: { list: { message } } };
-    });
+    handlers.unshift(messageStore('c1', Array.from({ length: 120 }, (_, i) => ({ messageId: 1000 - i, connectorMessages: { entry: { int: 0, connectorMessage: {
+      metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: `failed with ${PASSWORD}` } } } } }))));
     const r = await run('logs', 'errors', '--channel', 'ADT Router', '--limit', '120', '--json');
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).not.toContain(PASSWORD);
-    const pages = mirth.requests.filter(q => q.path === '/api/channels/c1/messages').map(q => [q.query.offset, q.query.limit]);
+    const pages = mirth.requests.filter(q => q.path === '/api/channels/c1/messages' && q.query.includeContent === 'true').map(q => [q.query.offset, q.query.limit]);
     expect(pages).toEqual([['0', '50'], ['50', '50'], ['100', '20']]);
     const ids = (JSON.parse(r.stdout) as { channels: Array<{ messages: Array<{ messageId: number }> }> }).channels[0]!.messages.map(m => m.messageId);
     expect(ids).toHaveLength(120);
@@ -413,29 +405,29 @@ describe('logs errors', () => {
     const HOUR = 3_600_000;
     /** When each channel's errored messages were received, oldest first. */
     let stored: Record<string, number[]>;
-    let falseZeros: number, emptyPages: number, failures: number, failedPages: number, overlapped: boolean;
+    /** What Mirth reads the date of the next counts as, one after the other; it reads the rest right. `misreadPages` is the same for pages. */
+    let misread: number[], misreadPages: number[];
+    let emptyPages: number, failures: number, failedPages: number, overlapped: boolean;
     beforeEach(() => {
       stored = { c1: [Date.now() - 2 * HOUR, Date.now() - HOUR], c2: [Date.now() - 48 * HOUR], c3: [] };
-      falseZeros = emptyPages = failures = failedPages = 0;
+      misread = [];
+      misreadPages = [];
+      emptyPages = failures = failedPages = 0;
       overlapped = false;
       let dated = 0;
       handlers.unshift(async (r) => {
         const [, id, count] = /^\/api\/channels\/(c\d)\/messages(\/count)?$/.exec(r.path) ?? [];
         if (id === undefined) return undefined;
-        let received = stored[id]!.map((time, i) => ({ messageId: i + 1, time }));
         if (r.query.startDate !== undefined) {
           if (++dated > 1) overlapped = true;
           await delay(20);
           dated--;
           if (failures-- > 0) return { status: failures % 2 ? 404 : 500, body: { message: 'Request failed.' } };
-          received = received.filter(m => m.time >= Date.parse(r.query.startDate!));
         }
-        if (count) return { status: 200, body: { long: falseZeros-- > 0 ? 0 : received.length } };
-        if (r.query.startDate !== undefined && failedPages-- > 0) return { status: 500, body: { message: 'Request failed.' } };
-        if (r.query.startDate !== undefined && emptyPages-- > 0) return { status: 200, body: { list: null } };
-        const page = received.reverse().slice(Number(r.query.offset), Number(r.query.offset) + Number(r.query.limit));
-        const message = page.map(m => ({ messageId: m.messageId, receivedDate: { time: m.time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
-        return { status: 200, body: { list: message.length ? { message } : null } };
+        if (!count && r.query.startDate !== undefined && failedPages-- > 0) return { status: 500, body: { message: 'Request failed.' } };
+        if (!count && r.query.startDate !== undefined && emptyPages-- > 0) return { status: 200, body: { list: null } };
+        const messages = stored[id]!.map((time, i) => ({ messageId: i + 1, receivedDate: { time, timezone: 'UTC' }, connectorMessages: { entry: { int: 0, connectorMessage: { metaDataId: 0, connectorName: 'Source', status: 'ERROR', processingErrorContent: { content: 'it failed' } } } } }));
+        return messageStore(id, messages, sent => (count ? misread : misreadPages).shift() ?? sent)(r);
       });
     });
     async function errors(...args: string[]): Promise<Doc> {
@@ -452,11 +444,30 @@ describe('logs errors', () => {
       expect(overlapped, 'overlapping counts make Mirth 4.5.2 answer 0 for channels that have errors').toBe(false);
     });
 
-    it('counts again when the newest errored message contradicts a zero', async () => {
-      falseZeros = 1;
+    it('counts again when Mirth misreads the date and counts too few errored messages or too many', async () => {
+      stored.c1!.unshift(Date.now() - 48 * HOUR);
+      misread = [Date.now(), 0, Date.now() - 1.5 * HOUR];
       const doc = await errors('--channel', 'ADT Router');
-      expect(shown(doc)).toEqual([['ADT Router', 2, [1, 2]]]);
+      expect(shown(doc)).toEqual([['ADT Router', 2, [2, 3]]]);
       expect(doc.unknown).toEqual([]);
+      expect(misread).toEqual([]);
+      const caps = mirth.requests.filter(r => r.path.startsWith('/api/channels/c1/messages')).map(r => r.query.maxMessageId);
+      expect(caps, 'every count and the read that checks it stop at the newest message read first, so arrivals change neither').toEqual([undefined, ...Array<string>(7).fill('3'), undefined]);
+    });
+
+    it('never reports errors from before the window, though Mirth first counts them', async () => {
+      misread = [0];
+      expect(await errors('--channel', 'Lab Feed')).toMatchObject({ checked: 1, channels: [], unknown: [] });
+      misread = Array<number>(5).fill(0);
+      expect(await errors('--channel', 'Lab Feed')).toMatchObject({ channels: [], unknown: [{ name: 'Lab Feed', unknownReason: 'count-contradicted' }] });
+    });
+
+    it('asks again for a page that holds errors from before the window', async () => {
+      const recent = Date.now() - HOUR, imported = Date.now() - 72 * HOUR;
+      stored.c1 = [recent, imported, recent, imported, recent];
+      misreadPages = [0];
+      expect(shown(await errors('--channel', 'ADT Router'))).toEqual([['ADT Router', 3, [1, 3, 5]]]);
+      expect(misreadPages).toEqual([]);
     });
 
     it('accepts a zero when the newest errored message is older than the window, reading only its date', async () => {
@@ -467,7 +478,7 @@ describe('logs errors', () => {
     });
 
     it('lists a channel as unknown, not as free of errors, when every count is contradicted', async () => {
-      falseZeros = Infinity;
+      misread = Array<number>(99).fill(Date.now() + HOUR);
       const envFile = path.join(dir, 'names.env');
       await writeFile(envFile, 'SECRET_WORD=Router\nOTHER=contradicted\n');
       const doc = await errors('--dotenv', envFile);
@@ -475,7 +486,7 @@ describe('logs errors', () => {
       expect(doc.unknown).toEqual([{ id: 'c1', name: 'ADT <redacted>', errored: null, unknownReason: 'count-contradicted' }]);
       const text = await run('logs', 'errors');
       expect(text.status, text.stderr).toBe(0);
-      expect(text.stdout).toMatch(/^no errored messages in 2 channel\(s\) since .*\nunknown: 1 channel\(s\)\n {2}ADT Router: .*run it again\n$/);
+      expect(text.stdout).toMatch(/^no errored messages in 2 channel\(s\) since .*\nunknown: 1 channel\(s\)\n {2}ADT Router: .*run it again .*\n$/);
       const alone = await run('logs', 'errors', '--channel', 'ADT Router');
       expect(alone.stdout).not.toContain('no errored messages in');
     });
@@ -502,8 +513,7 @@ describe('logs errors', () => {
     let config: string;
     beforeEach(async () => {
       const connectorMessage = { metaDataId: 1, connectorName: 'To PACS', status: 'ERROR', responseErrorContent: { content: NACK } };
-      const body = { list: { message: { messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } } } };
-      handlers.unshift(r => (r.path === '/api/channels/c1/messages' ? { status: 200, body } : undefined));
+      handlers.unshift(messageStore('c1', [{ messageId: 5, connectorMessages: { entry: { int: 1, connectorMessage } } }]));
       config = path.join(dir, 'config');
       await mkdir(config);
       await writeFile(path.join(config, 'credentials'), `on=${PASSWORD}\noff=${PASSWORD}\n`);
@@ -549,7 +559,7 @@ describe('logs errors', () => {
       { int: 2, connectorMessage: { metaDataId: 2, connectorName: 'To Other', status: 'ERROR', response: response('ACC-DATA-TWO', 'lookup failed') } },
       { int: 3, connectorMessage: { metaDataId: 3, connectorName: 'To Login', status: 'ERROR', response: response('', `login with ${PASSWORD} refused`) } },
     ];
-    handlers.unshift(r => (r.path === '/api/channels/c1/messages' ? { status: 200, body: { list: { message: { messageId: 5, connectorMessages: { entry } } } } } : undefined));
+    handlers.unshift(messageStore('c1', [{ messageId: 5, connectorMessages: { entry } }]));
     const r = await run('logs', 'errors', '--channel', 'ADT Router');
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(`To Script [response data]:\n      ${RESPONSE_DATA_WITHHELD}`);

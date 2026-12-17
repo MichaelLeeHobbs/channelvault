@@ -278,11 +278,17 @@ export function erroredMessagesOf(json: unknown, options: ErroredMessagesOptions
   }).sort((a, b) => a.messageId - b.messageId);
 }
 
-/** The received date of the first message in a GET /channels/{id}/messages response; null when there is none. */
-export function receivedDateOf(json: unknown): Date | null {
-  const [message] = elementsOf(wrapped(json, 'list', 'messages')?.message);
-  if (message === undefined) return null;
-  const date = isoOf((message as Obj | null)?.receivedDate);
-  if (date === null) throw new Error('invalid messages response: a message has no received date');
-  return new Date(date);
+export interface StoredMessage {
+  messageId: number;
+  received: Date;
+}
+
+/** Only the ids and received dates of a GET /channels/{id}/messages response, in its order: highest id first. */
+export function storedMessagesOf(json: unknown): StoredMessage[] {
+  return elementsOf(wrapped(json, 'list', 'messages')?.message).map((m) => {
+    const message = (m ?? {}) as Obj;
+    const date = isoOf(message.receivedDate);
+    if (date === null) throw new Error('invalid messages response: a message has no received date');
+    return { messageId: idOf(message, 'messageId', 'messages'), received: new Date(date) };
+  });
 }

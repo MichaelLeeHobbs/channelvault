@@ -7,13 +7,23 @@ const DAY = 86_400_000;
 const now = new Date('2026-12-16T12:00:00Z');
 const daysAgo = (n: number) => new Date(now.getTime() - n * DAY);
 
-/** Answers the given counts in turn, then repeats the last. */
-function evidence(counts: Array<number | null>, over: Partial<Omit<WindowEvidence, 'count' | 'newestReceived' | 'storageMode'>> & { newest?: Date | null; mode?: string | null } = {}) {
-  const { newest = null, mode = 'PRODUCTION', ...rest } = over;
-  const asked = { count: 0, newest: 0, mode: 0 };
+/**
+ * Answers the given counts in turn, then repeats the last; a count without
+ * `maxMessageId` includes what has arrived. `stored` is how many
+ * days ago each stored message was received, the highest id first; `arriving`
+ * is how many more arrive with each count.
+ */
+function evidence(counts: Array<number | null>, over: Partial<Omit<WindowEvidence, 'count' | 'stored' | 'storageMode'>> & { stored?: number[]; arriving?: number; mode?: string | null } = {}) {
+  const { stored = [], arriving = 0, mode = 'PRODUCTION', ...rest } = over;
+  const asked = { count: 0, stored: 0, mode: 0 };
+  const messages = stored.map((days, i) => ({ messageId: stored.length - i, received: daysAgo(days) }));
   const e: WindowEvidence = {
-    count: async () => counts[Math.min(asked.count++, counts.length - 1)]!,
-    newestReceived: async () => { asked.newest++; return newest; },
+    count: async (maxMessageId) => {
+      for (let i = 0; i < arriving; i++) messages.unshift({ messageId: messages.length + 1, received: now });
+      const counted = counts[Math.min(asked.count++, counts.length - 1)]!;
+      return counted !== null && maxMessageId === undefined ? counted + messages.length - stored.length : counted;
+    },
+    stored: async ({ offset, limit, maxMessageId = Infinity }) => { asked.stored++; return messages.filter(m => m.messageId <= maxMessageId).slice(offset, offset + limit); },
     storageMode: async () => { asked.mode++; return mode; },
     since: daysAgo(7), now, deployed: true, revisionDelta: 0, pruneMetaDataDays: null, lifetimeReceived: 0, ...rest,
   };
@@ -25,10 +35,10 @@ const unknown = (unknownReason: WindowCount['unknownReason']): WindowCount => ({
 
 describe('windowCount', () => {
   const cases: Array<[string, Parameters<typeof evidence>, WindowCount]> = [
-    ['messages in the window are a number, whatever the settings say', [[4], { mode: 'DISABLED', pruneMetaDataDays: 1, revisionDelta: 3 }], proven(4)],
+    ['messages in the window are a number, whatever the settings say', [[4], { stored: [1, 2, 3, 4], mode: 'DISABLED', pruneMetaDataDays: 1, revisionDelta: 3 }], proven(4)],
     ['a channel never deployed is a proven zero', [[null], { mode: 'DISABLED', pruneMetaDataDays: 1 }], proven(0, true)],
     ['nothing stored, with storage on, is a proven zero', [[0]], proven(0)],
-    ['a newest message older than the window is a proven zero', [[0], { newest: daysAgo(8) }], proven(0)],
+    ['a newest message older than the window is a proven zero', [[0], { stored: [8] }], proven(0)],
     ['an undeployed channel with storage on is a proven zero, whatever its revision says', [[0], { deployed: false, revisionDelta: null }], proven(0)],
     ['storage disabled', [[0], { mode: 'DISABLED' }], unknown('storage-disabled')],
     ['a storage mode that could not be read', [[0], { mode: null }], unknown('storage-unknown')],
@@ -40,10 +50,21 @@ describe('windowCount', () => {
     ['an empty store though the channel has received messages and is never pruned', [[0], { lifetimeReceived: 5 }], unknown('store-emptied')],
     ['an empty store and no lifetime count from the server', [[0], { lifetimeReceived: null }], unknown('store-emptied')],
     ['an empty store that pruning can have emptied, from before the window', [[0], { lifetimeReceived: 5, pruneMetaDataDays: 30 }], proven(0)],
-    ['a store that still holds an older message, whatever the lifetime count', [[0], { lifetimeReceived: 5, newest: daysAgo(8) }], proven(0)],
-    ['a zero the newest message contradicts, then a real count', [[0, 0, 3], { newest: daysAgo(1) }], proven(3)],
-    ['a newest message exactly at the window start', [[0, 1], { newest: daysAgo(7) }], proven(1)],
-    ['a zero the newest message always contradicts', [[0], { newest: daysAgo(1) }], unknown('count-contradicted')],
+    ['a store that still holds an older message, whatever the lifetime count', [[0], { lifetimeReceived: 5, stored: [8] }], proven(0)],
+    ['a zero the newest message contradicts, then a real count', [[0, 0, 3], { stored: [1, 2, 3, 9] }], proven(3)],
+    ['a message exactly at the window start', [[0, 1], { stored: [7, 8] }], proven(1)],
+    ['a zero the newest message always contradicts', [[0], { stored: [1] }], unknown('count-contradicted')],
+    ['a count of old messages for a channel that received nothing in the window, then a real zero', [[2, 0], { stored: [8, 9] }], proven(0)],
+    ['a count of old messages every time, for a channel that received nothing in the window', [[2], { stored: [8, 9] }], unknown('count-contradicted')],
+    ['a count too high by one, then a real count', [[3, 2], { stored: [1, 2, 8, 9] }], proven(2)],
+    ['a count too low by one, then a real count', [[1, 2], { stored: [1, 2, 8, 9] }], proven(2)],
+    ['a count of more messages than are stored, then a real count', [[5, 2], { stored: [1, 2] }], proven(2)],
+    ['counts that are wrong in different ways', [[3, 1, 4, 3, 1], { stored: [1, 2, 8, 9] }], unknown('count-contradicted')],
+    ['messages that keep arriving', [[2], { stored: [1, 2, 8], arriving: 3 }], proven(2)],
+    ['the same count of old messages every time, though not of every message', [[2], { stored: [8, 9, 40] }], unknown('count-contradicted')],
+    ['the same count every time, too low', [[1], { stored: [1, 2, 3, 40] }], unknown('count-contradicted')],
+    ['a right count that can\'t be checked, because imported messages have the newest ids and older dates', [[2], { stored: [20, 21, 1, 2, 8] }], unknown('count-contradicted')],
+    ['messages imported before the window, under the ids received in it', [[2], { stored: [1, 2, 20, 8] }], proven(2)],
   ];
   for (const [name, args, expected] of cases) {
     it(name, async () => expect(await windowCount(evidence(...args).e)).toEqual(expected));
@@ -51,7 +72,7 @@ describe('windowCount', () => {
 
   it('asks again when a count fails as an overlapping request makes it fail, and not for another failure', async () => {
     const failing = (status: number, times: number) => {
-      const { e, asked } = evidence([4]);
+      const { e, asked } = evidence([4], { stored: [1, 2, 3, 4] });
       return { asked, result: windowCount({ ...e, count: () => (asked.count < times ? (asked.count++, Promise.reject(Object.assign(new Error('failed'), { status }))) : e.count()) }) };
     };
     for (const status of [404, 500]) expect(await failing(status, 4).result).toEqual(proven(4));
@@ -61,10 +82,12 @@ describe('windowCount', () => {
     expect([lasting.asked.count, refused.asked.count]).toEqual([5, 1]);
   });
 
-  it('reads the newest message and the storage mode only when the count is 0', async () => {
-    const busy = evidence([2]), never = evidence([null]), quiet = evidence([0]);
-    for (const { e } of [busy, never, quiet]) await windowCount(e);
-    expect([busy.asked, never.asked, quiet.asked]).toEqual([{ count: 1, newest: 0, mode: 0 }, { count: 1, newest: 0, mode: 0 }, { count: 1, newest: 1, mode: 1 }]);
+  it('checks a count with at most two reads, a repeated count only once, and reads the storage mode only for a zero', async () => {
+    const busy = evidence([2], { stored: [1, 2] }), never = evidence([null]), quiet = evidence([0]), imported = evidence([1], { stored: [20, 1, 8] });
+    for (const { e } of [busy, never, quiet, imported]) await windowCount(e);
+    expect([busy.asked, never.asked, quiet.asked, imported.asked]).toEqual([
+      { count: 1, stored: 2, mode: 0 }, { count: 1, stored: 1, mode: 0 }, { count: 1, stored: 1, mode: 1 }, { count: 5, stored: 2, mode: 0 },
+    ]);
   });
 });
 
