@@ -35,7 +35,7 @@ export const DEFAULT_KEEP = 10;
 /** `<server>-20260925T143012Z.xml`, or `-2`, `-3`… after the stamp for a second backup in one second. */
 const FILE_NAME = /^(.+)-(\d{8}T\d{6}Z)(?:-(\d+))?\.xml$/;
 
-/** Lower-case letters, digits and single dashes: "VNS Gov" -> "vns-gov". */
+/** Lower-case letters, digits and single dashes: "Acme Prod" -> "acme-prod". */
 export function serverSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
