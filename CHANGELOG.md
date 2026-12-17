@@ -6,7 +6,7 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ### Changed
 
-- **Agents push when the person tells them to.** `docs/agents.md` and the section `init-agents` writes used to say every write was a person's. Now an agent told to push plans it, then applies that plan with its hash, and asks first when the plan holds anything it wasn't told to do. `restore`, `adopt` and profile changes are still a person's, and the Claude Code rules are unchanged: they deny those and ask before each MCP write. To update a repository that has the section, run `init-agents` again with `--force`.
+- **Agents push when the person tells them to.** `docs/agents.md` and the section `init-agents` writes used to keep pushes from the shell for a person. Now an agent told to push plans it, then applies that plan with its hash, and asks first when the plan holds anything it wasn't told to do. `restore`, `adopt` and profile changes are still a person's, and the Claude Code rules are unchanged: they deny those and ask before each MCP write. To update a repository that has the section, run `init-agents` again with `--force`.
 
 ## [0.3.0-rc.14] — 2026-12-05
 

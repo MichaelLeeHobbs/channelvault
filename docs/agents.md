@@ -80,7 +80,7 @@ Add the same scoping options to a plan that the write will use: `--channel <name
 
 - `push` and `channel pause|resume|stop|start` without `--plan-only`: plan first, then pass the plan's hash, as in [the loop](#the-loop);
 - `backup` (rotation deletes old backups);
-- `pull` and `explode`, which replace the tree's content and would drop uncommitted edits: commit yours first.
+- `pull` and `explode`, which replace the tree's content and would drop uncommitted edits: commit yours first, and ask about any that aren't yours.
 
 **Only when the person asked for exactly that:** `--force`, `--allow-deletes`, `--ignore-origin`, `--no-backup`, `--whole-server` and `--overwrite-config-map`. "Push it" doesn't cover them. The same holds through MCP: don't set `force`, `allowDeletes`, `wholeServer` or `overwriteConfigMap` on `push_plan` otherwise.
 
@@ -94,13 +94,14 @@ Add the same scoping options to a plan that the write will use: `--channel <name
 
 1. **Edit** the tree. Commit or keep your edits however the repository works; channelvault commits only when `pull` or `explode` is given `--commit`.
 2. **Check** with `diff <tree> --json` (MCP: `diff`). `files` lists what differs from the server; `secretDrift` names secrets that changed on the server, never their values.
-3. **Plan** with `push <tree> --plan-only --json` and the scoping options the change needs (MCP: `push_plan`). Read `changes`, `conflicts`, `serverOnly`, `notPushed`, `redeploy`, `notRedeployed` and `wouldStop`. If `wouldStop` isn't empty, a real push with these options would refuse: fix the tree, or tell the person what it needs (`--allow-deletes`, `--force`, a pull to resolve a conflict).
+3. **Plan** with `push <tree> --plan-only --json` and the scoping options the change needs (MCP: `push_plan`). When the person told you to push, plan with the `--profile` they named, and ask if they named none: a write never takes the one the tree picks. Read `changes`, `conflicts`, `serverOnly`, `notPushed`, `redeploy`, `notRedeployed` and `wouldStop`. If `wouldStop` isn't empty, a real push with these options would refuse: fix the tree, or tell the person what it needs (`--allow-deletes`, `--force`, a pull to resolve a conflict).
 4. **Push, if the person told you to.** If they haven't, summarise what the plan changes and deploys, and ask. Ask too when the plan holds anything they didn't ask for, such as another change already in the tree, a conflict, a deletion or a deploy.
    - Through MCP, call `push` with the same arguments, the `planHash` and the `profile` the person named. The result has `backup.undo`, the command that restores the server as it was: give it to them.
    - In the shell, run `channelvault push <tree> --profile <name> --expect-plan <planHash> --yes --json` with the plan's options. It backs up the server first, and its result has the same `backup.undo`.
-   - If they named no profile, ask which one: a write never takes the one the tree picks.
    - If they would rather push themselves, give them that command without `--yes --json`: at a terminal it asks before writing.
    - Either way the push plans again after logging in and refuses `[plan-stale]`, changing nothing, unless the new plan has the same hash. Then plan again and check the new plan the same way.
+   - A push updates `revision` fields and `channelvault.json` to match the server. Keep those edits, and commit the files `baselineFiles` lists with your change.
+   - A push that fails part-way prints no document: the undo command is in the error text (MCP: `messages`).
 5. **Verify** after a deploy: `logs errors <tree> --since 30m --json` and `logs server <tree> --level WARN --json`, then `diff` (exit 0) and another `push --plan-only` (no changes).
 
 Pausing or starting channels follows the same loop with `channel <action> --plan-only --json` (MCP: `channel_plan`, then `channel_state`). To pause the upstream channels for the length of a push, plan it with `--pause <channel>` instead.
@@ -173,7 +174,7 @@ Every error starts with a reason code in brackets. Route on the code, not the wo
 | `profile-changed` | Another process changed the profile while this one waited at a prompt; nothing was saved. | A person runs it again. | person |
 | `profile-exists` | `profile add` names a profile that exists. | A person uses `profile set`, `set-password` or `remove`. | person |
 | `profile-invalid` | The profile would be refused (the message lists why). | A person fixes the options. | person |
-| `profile-mismatch` | The named profile is a different installation than the tree's `channelvault.json`. | Use the profile whose `serverId` matches the tree (`profile list --json`). MCP: Use the profile whose `serverId` matches the tree (`profile_list`). | agent |
+| `profile-mismatch` | The named profile is a different installation than the tree's `channelvault.json`. | To read, use the profile whose `serverId` matches the tree (`profile list --json`). To write, stop: tell the person the profile they named is not this tree's server. MCP: To read, use the profile whose `serverId` matches the tree (`profile_list`). To write, stop: tell the person the profile they named is not this tree's server. | agent |
 | `profile-not-typed` | A write needs `--profile` typed: one the tree picked is enough only for reading, and `MIRTH_PROFILE` only for a write confirmed at a terminal, not with `--yes`. | Pass `--profile` with the profile the person named; ask if they named none. MCP: Pass `profile` with the profile the person named; ask if they named none. | agent |
 | `profile-unknown` | No profile has that name. | Check the names with `profile list --json`. MCP: Check the names with `profile_list`. | agent |
 | `profiles-invalid` | `~/.channelvault/profiles.json` is not valid, or a change would make it invalid. | A person fixes or removes the file. | person |
