@@ -4,6 +4,11 @@ All notable changes to `@ubercode/channelvault` are documented here. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- **Every command starts faster** ([#87](https://github.com/MichaelLeeHobbs/channelvault/issues/87)). The CLI loaded the MCP SDK, `zod` and the HTTP client at every start, though only `mcp` uses the SDK and only commands that reach a server use the client. They now load when a command needs them: `channelvault --version` reads 54 files instead of 289 and starts in about 120 ms instead of 340 ms (Windows, Node 24), and each MCP tool call, which runs the CLI, saves the same. The published `dist/` now holds the CLI in several files.
+- **`pull --commit` and `explode --commit` start fewer git processes** ([#86](https://github.com/MichaelLeeHobbs/channelvault/issues/86)). They asked git whether each path was ignored in a call of its own, and looked up the tree's work tree up to six times. One `explode --commit` of a two-channel tree now starts 13 git processes instead of 22, and takes about 1.8 s instead of 2.8 s on Windows.
+
 ## [0.3.0-rc.15] — 2026-12-17
 
 Release candidate, published under the npm `next` tag.
