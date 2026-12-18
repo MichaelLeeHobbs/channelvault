@@ -2,9 +2,13 @@
 
 All notable changes to `@ubercode/channelvault` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] — 2026-12-17
+
+The first stable release, published under the npm `latest` tag: `npm install -g @ubercode/channelvault` now installs it instead of 0.2.1. It holds everything in 0.3.0-rc.1 to 0.3.0-rc.15 below, so upgrading from 0.2.1 means reading those entries too, plus the changes here since rc.15. From here the version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for the CLI's commands and flags, its `--json` output, its reason codes, the MCP tools and the package's exports: removing or changing one is a major version.
 
 ### Changed
+
+- **Install without `@next`.** The README's install and MCP setup now use the plain package name.
 
 - **Every command starts faster** ([#87](https://github.com/MichaelLeeHobbs/channelvault/issues/87)). The CLI loaded the MCP SDK, `zod` and the HTTP client at every start, though only `mcp` uses the SDK and only commands that reach a server use the client. They now load when a command needs them: `channelvault --version` reads 54 files instead of 289 and starts in about 120 ms instead of 340 ms (Windows, Node 24), and each MCP tool call, which runs the CLI, saves the same. The published `dist/` now holds the CLI in several files.
 - **`pull --commit` and `explode --commit` start fewer git processes** ([#86](https://github.com/MichaelLeeHobbs/channelvault/issues/86)). They asked git whether each path was ignored in a call of its own, and looked up the tree's work tree up to six times. One `explode --commit` of a two-channel tree now starts 13 git processes instead of 22, and takes about 1.8 s instead of 2.8 s on Windows.
@@ -279,6 +283,7 @@ First release. Tested against Mirth Connect 4.5.2; the offline round trip is als
 - `backup` / `restore`: the server's own configuration XML saved as `.backup/<server>-<UTC time>.xml`, identified by Mirth's server ID, restored with a preview, an undo backup and a version check. `push` backs up first unless `--no-backup`.
 - `diff` exits 0 when the tree matches the server, 1 when it differs, 2 on error.
 
+[1.0.0]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v1.0.0
 [0.3.0-rc.15]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.15
 [0.3.0-rc.14]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.14
 [0.3.0-rc.13]: https://github.com/MichaelLeeHobbs/channelvault/releases/tag/v0.3.0-rc.13

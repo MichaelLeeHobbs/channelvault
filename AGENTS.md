@@ -40,4 +40,4 @@ A Node CLI (TypeScript, ESM) that pulls, pushes, diffs, backs up and restores Mi
 
 ## Releases
 
-Version in `package.json`, an entry in `CHANGELOG.md`, merge to `main`, then tag `v<version>` on the merge commit; the publish workflow releases a prerelease under the npm `next` tag. Merging and tagging need the maintainer's yes.
+Version in `package.json`, an entry in `CHANGELOG.md`, merge to `main`, then tag `v<version>` on the merge commit; the publish workflow releases a prerelease (`1.1.0-rc.1`) under the npm `next` tag and any other version under `latest`. Since 1.0.0 the version follows semver for the CLI's commands and flags, `--json` output, reason codes, MCP tools and the package's exports: removing or changing one is a major version. Merging and tagging need the maintainer's yes.
