@@ -66,7 +66,7 @@ Your AI agent gets the same steps as tools, through the built-in [MCP server](#m
 You need Node 20.18.1 or later, and git on your PATH for `diff` and `pull --commit`.
 
 ```sh
-npm install -g @ubercode/channelvault@next
+npm install -g @ubercode/channelvault
 channelvault profile add prod --host mirth.example.com --port 8443 --user deploy
 channelvault pull ./mirth --profile prod
 ```
@@ -91,14 +91,13 @@ Rerun with --extract-secrets to move them to /srv/mirth/.env, or list false posi
 "Secrets inside scripts and URLs", under [Secrets](#secrets-and-per-environment-values), explains both choices.
 
 - **No server at hand?** `channelvault explode backup.xml ./mirth` builds the same folder from an Administrator *Backup Config* file.
-- **Why `@next`?** 0.3.0 is in release candidates, published under the `next` tag; `latest` stays on 0.2.1 until 0.3.0 is final, and 0.2.1 has no profiles, logs or MCP server.
-- **In a project**, add it as a dev dependency, `npm install -D @ubercode/channelvault@next`, and run it as `npx channelvault`. To try it without installing: `npx @ubercode/channelvault@next --help`.
+- **In a project**, add it as a dev dependency, `npm install -D @ubercode/channelvault`, and run it as `npx channelvault`. To try it without installing: `npx @ubercode/channelvault --help`.
 
 ## MCP server
 
 `channelvault mcp [root]` serves channelvault to an AI agent over the [Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout. The agent's client starts it; you don't run it yourself. Each tool runs the CLI's `--json` form of a command, so it behaves exactly as the command does, with the same checks, profiles and reason codes.
 
-Install channelvault first, with `@next` until 0.3.0 is final (the `mcp` command is in 0.3.0-rc.11 and later, and `latest` is still 0.2.1): globally with `npm install -g @ubercode/channelvault@next`, or in the project with `npm install -D @ubercode/channelvault@next`. The commands below use `npx --no channelvault`: `--no` makes npx run the copy that is already installed, the project's if there is one and otherwise the global one, and never download anything. Without `--no`, npx would look up a package named `channelvault` on npm, which isn't this one.
+Install channelvault first: globally with `npm install -g @ubercode/channelvault`, or in the project with `npm install -D @ubercode/channelvault`. The commands below use `npx --no channelvault`: `--no` makes npx run the copy that is already installed, the project's if there is one and otherwise the global one, and never download anything. Without `--no`, npx would look up a package named `channelvault` on npm, which isn't this one.
 
 **Claude Code**, from the repository holding your trees (the folder it starts in is the root):
 
@@ -125,7 +124,7 @@ npx --no channelvault -- --version
 ```
 
 - If it prints an npm `404` or an error that the package isn't found, nothing is installed where npx looks: install it as above.
-- If it prints a version below 0.3.0-rc.11, that copy has no `mcp` command, and the server exits at once. Install `@ubercode/channelvault@next`; without `@next`, npm installs 0.2.1 until 0.3.0 is final.
+- If it prints a version below 0.3.0-rc.11, that copy has no `mcp` command, and the server exits at once. Install the current version as above.
 - A copy installed in the project wins over a newer global one. If the version printed is older than the one you installed globally, update or remove the project's copy.
 - If the version is fine, run `npx --no channelvault mcp <root>` in a terminal: the server's banner, or the reason it refused to start (a root folder that doesn't exist, say), goes to stderr.
 
